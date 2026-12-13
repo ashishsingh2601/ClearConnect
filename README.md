@@ -70,15 +70,18 @@ Never commit real values. Local values go in the git-ignored `server/.env` and `
 - Client: Netlify, configured by `netlify.toml` (builds `client`, publishes `client/dist`, SPA redirect, camera/microphone permissions policy).
 - Server: Render web service, configured by `render.yaml` (`clearconnect-signaling`, free plan, health check `/healthz`, deploys from `master`).
 
-## Before you push this branch
+## Deploying (first time)
 
-Render is intentionally not set up yet. Nothing below has been done for you.
+The client is the Netlify site `clearconnect` (https://clearconnect.netlify.app); the signaling server is a Render web service. Both deploy from `master`. Order matters: Render reads `render.yaml` from GitHub, and linking Netlify before the new code is on `master` would publish the old app with empty settings.
 
-1. Render: New > Blueprint > select this repo. It reads `render.yaml`. Note the service URL (copy it without a trailing slash; you need it in step 3). Render prompts for the `TURN_*` values during this initial creation only; you can fill them in or leave them empty (see step 4). Confirm auto-deploy is on for the service in the dashboard.
-2. Netlify: Site configuration > Build & deploy. Clear "Base directory" (leave it empty) and clear any custom build command and publish directory, so `netlify.toml` is used.
-3. Netlify: Environment variables. Set `VITE_SIGNALING_URL=<Render URL>` (no trailing slash). The Netlify build intentionally fails if this variable is missing, so a push before this step is done will show a failed deploy by design, not a broken one.
-4. Optional: TURN. At step 1 you can fill in the `TURN_URLS`, `TURN_USERNAME` and `TURN_CREDENTIAL` prompts. Otherwise add them later in the Render dashboard (service > Environment), because Render only prompts for `sync: false` variables when the Blueprint is first created.
-5. Merge (or push) to `master`. Only `master` deploys: Render tracks `branch: master` in `render.yaml`, and Netlify's production branch is `master`. Pushing `rewrite/v2` or opening a PR alone gives at most a Netlify deploy preview (which talks to whatever `VITE_SIGNALING_URL` points at); the Render service does not change.
+1. **Netlify: remove the stale duplicate.** Delete the old Git-linked site `clear-connect` (Site configuration > General > Danger zone). It only ever published a 404.
+2. **Push the code.** `git push origin master`.
+3. **Render: create the server.** New > Blueprint > connect GitHub (only this repo is enough) > pick this repo, branch `master`. It reads `render.yaml`. Leave the `TURN_*` prompts empty unless you have TURN credentials (Render only prompts for `sync: false` variables on first creation; add them later under service > Environment). Wait for **Live**, copy the service URL without a trailing slash, and check `<URL>/healthz` returns `{"ok":true}`.
+4. **Netlify: link the `clearconnect` site to GitHub.** Site configuration > Build & deploy > Continuous deployment > Link repository > GitHub > this repo, branch `master`. Leave base directory, build command and publish directory empty so `netlify.toml` is used.
+5. **Netlify: set the server URL.** Site configuration > Environment variables > `VITE_SIGNALING_URL=<Render URL>` (no trailing slash). Then Deploys > Trigger deploy > Clear cache and deploy site. Builds without this variable fail on purpose, and a failed build never replaces the live site.
+6. **Check.** Open https://clearconnect.netlify.app on a laptop and a phone and make a call.
+
+After this, every push to `master` redeploys both. Pushing another branch or opening a PR gives at most a Netlify deploy preview; Render does not change.
 
 Note: the Render free plan sleeps when idle, so the first request after a pause can take about a minute. The client pings `/healthz` once when Home or a room page loads to start waking it early, shows "Waking up the server…" after 3 s and gives up with "Can't reach the ClearConnect server." after 90 s.
 
