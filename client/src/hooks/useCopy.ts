@@ -4,9 +4,17 @@ import { copyText } from '../lib/clipboard';
 export function useCopy(resetMs = 2000) {
   const [copied, setCopied] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [failCount, setFailCount] = useState(0);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const mounted = useRef(true);
 
-  useEffect(() => () => clearTimeout(timer.current), []);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      clearTimeout(timer.current);
+    };
+  }, []);
 
   const copy = useCallback(
     async (text: string) => {
@@ -17,8 +25,10 @@ export function useCopy(resetMs = 2000) {
       } catch {
         ok = false;
       }
+      if (!mounted.current) return;
       setCopied(ok);
       setFailed(!ok);
+      if (!ok) setFailCount((n) => n + 1);
       if (ok) {
         timer.current = setTimeout(() => setCopied(false), resetMs);
       }
@@ -26,5 +36,5 @@ export function useCopy(resetMs = 2000) {
     [resetMs],
   );
 
-  return { copied, failed, copy };
+  return { copied, failed, failCount, copy };
 }

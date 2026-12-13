@@ -85,4 +85,49 @@ describe('ShareLink', () => {
     unmount();
     expect(vi.getTimerCount()).toBe(0);
   });
+
+  it('keeps focus and full selection on repeated failures', async () => {
+    stub('clipboard', { writeText: vi.fn().mockRejectedValue(new Error('no')) });
+    Object.defineProperty(document, 'execCommand', {
+      value: vi.fn().mockReturnValue(false),
+      configurable: true,
+    });
+    render(<ShareLink url={URL_} />);
+    const input = screen.getByDisplayValue(URL_) as HTMLInputElement;
+    for (let i = 0; i < 2; i++) {
+      input.blur();
+      input.setSelectionRange(0, 0);
+      await clickCopy();
+      expect(input).toHaveFocus();
+      expect(input.selectionStart).toBe(0);
+      expect(input.selectionEnd).toBe(URL_.length);
+    }
+  });
+
+  it('falls back to copy when share fails with a non-Abort error', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    stub('clipboard', { writeText });
+    stub('share', vi.fn().mockRejectedValue(new Error('boom')));
+    render(<ShareLink url={URL_} />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Share invite' }));
+    });
+    expect(writeText).toHaveBeenCalledWith(URL_);
+    expect(screen.getByRole('button', { name: 'Copied ✓' })).toBeInTheDocument();
+  });
+
+  it('schedules no timer if unmounted while the copy is in flight', async () => {
+    let resolve!: () => void;
+    const writeText = vi.fn().mockReturnValue(new Promise<void>((r) => (resolve = r)));
+    stub('clipboard', { writeText });
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { unmount } = render(<ShareLink url={URL_} />);
+    await clickCopy();
+    unmount();
+    await act(async () => {
+      resolve();
+    });
+    expect(vi.getTimerCount()).toBe(0);
+    expect(err).not.toHaveBeenCalled();
+  });
 });

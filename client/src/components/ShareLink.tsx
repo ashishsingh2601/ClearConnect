@@ -4,7 +4,7 @@ import { useCopy } from '../hooks/useCopy';
 const btn = 'min-h-11 rounded-lg px-4 font-medium';
 
 export function ShareLink({ url }: { url: string }) {
-  const { copied, failed, copy } = useCopy();
+  const { copied, failed, failCount, copy } = useCopy();
   const inputRef = useRef<HTMLInputElement>(null);
   const canShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
 
@@ -14,8 +14,12 @@ export function ShareLink({ url }: { url: string }) {
 
   // Select the text whenever copying failed so the user can copy manually.
   useEffect(() => {
-    if (failed) inputRef.current?.select();
-  }, [failed]);
+    const input = inputRef.current;
+    if (failCount > 0 && input) {
+      input.focus();
+      input.setSelectionRange(0, url.length);
+    }
+  }, [failCount, url]);
 
   async function onShare() {
     try {

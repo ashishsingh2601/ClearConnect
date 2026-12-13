@@ -47,4 +47,17 @@ describe('copyText', () => {
   it('rejects on empty text', async () => {
     await expect(copyText('')).rejects.toThrow();
   });
+
+  it('restores focus after the legacy fallback', async () => {
+    const btn = document.createElement('button');
+    document.body.appendChild(btn);
+    btn.focus();
+    Object.defineProperty(document, 'execCommand', {
+      value: vi.fn().mockReturnValue(true),
+      configurable: true,
+    });
+    await copyText('hello');
+    expect(document.activeElement).toBe(btn);
+    btn.remove();
+  });
 });
