@@ -14,7 +14,7 @@ cp client/.env.example client/.env.local    # optional in dev (defaults to local
 npm run dev
 ```
 
-- Client: http://localhost:5173 (Vite)
+- Client: http://localhost:5173 (Vite, `strictPort`: if 5173 is taken, Vite exits instead of moving to another port, because the server's CORS allowlist would reject it. If you change the port, set `ALLOWED_ORIGINS` in `server/.env` to match.)
 - Signaling server: http://localhost:3001 (health check at `/healthz`)
 
 Open a room in two tabs or two devices on the same network to try a call.
@@ -35,6 +35,11 @@ The production client build fails unless `VITE_SIGNALING_URL` is set, for exampl
 `VITE_SIGNALING_URL=http://localhost:3001 npm run build`.
 
 The e2e suite runs on ports 3199 (server) and 5199 (client), so it does not clash with `npm run dev`. First run needs `npx playwright install chromium`.
+
+### Testing notes
+
+- Dev builds expose `window.__ccDebug` during a call (never in production): `dropSocket()` simulates a network drop (the e2e reconnect test proves the client rejoins its seat), and `openDuplicateSession()` opens a second, signaling-only socket with the same session id, like a duplicated tab. The e2e duplicate-session test uses it to prove the server evicts the old socket, the old tab stops with "This call is open in another tab." instead of reconnecting, and "Use it here" takes the seat back.
+- Server-side eviction details (`peer:left`/`peer:joined` order, `session:replaced` before the disconnect) are covered by `server/test/socket.test.ts`.
 
 ## Architecture
 
@@ -73,9 +78,9 @@ Render is intentionally not set up yet. Nothing below has been done for you.
 2. Netlify: Site configuration > Build & deploy. Clear "Base directory" (leave it empty) and clear any custom build command and publish directory, so `netlify.toml` is used.
 3. Netlify: Environment variables. Set `VITE_SIGNALING_URL=<Render URL>` (no trailing slash). The Netlify build intentionally fails if this variable is missing, so a push before this step is done will show a failed deploy by design, not a broken one.
 4. Optional: TURN. At step 1 you can fill in the `TURN_URLS`, `TURN_USERNAME` and `TURN_CREDENTIAL` prompts. Otherwise add them later in the Render dashboard (service > Environment), because Render only prompts for `sync: false` variables when the Blueprint is first created.
-5. Push `rewrite/v2` and open a PR, or merge to `master`. Both services deploy.
+5. Merge (or push) to `master`. Only `master` deploys: Render tracks `branch: master` in `render.yaml`, and Netlify's production branch is `master`. Pushing `rewrite/v2` or opening a PR alone gives at most a Netlify deploy preview (which talks to whatever `VITE_SIGNALING_URL` points at); the Render service does not change.
 
-Note: the Render free plan sleeps when idle, so the first request after a pause can take about a minute.
+Note: the Render free plan sleeps when idle, so the first request after a pause can take about a minute. The client pings `/healthz` once when Home or a room page loads to start waking it early, shows "Waking up the server…" after 3 s and gives up with "Can't reach the ClearConnect server." after 90 s.
 
 ## Phases
 

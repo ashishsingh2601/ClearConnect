@@ -9,6 +9,7 @@ export default defineConfig(({ command, mode }) => {
   }
   return {
     plugins: [react(), tailwindcss()],
-    server: { port: 5173 },
+    // strictPort: never silently move to a port the server's ALLOWED_ORIGINS (CORS) rejects.
+    server: { port: 5173, strictPort: true },
   };
 });
