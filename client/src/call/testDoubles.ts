@@ -120,7 +120,7 @@ export class FakePeerConnection {
       if (this.signalingState === 'have-remote-offer') {
         this.localDescription = { type: 'answer', sdp: `answer-${++this.seq}` };
         this.signalingState = 'stable';
-      } else if (this.signalingState === 'stable') {
+      } else if (this.signalingState === 'stable' || this.signalingState === 'have-local-offer') {
         this.localDescription = { type: 'offer', sdp: `offer-${++this.seq}` };
         this.signalingState = 'have-local-offer';
       } else {

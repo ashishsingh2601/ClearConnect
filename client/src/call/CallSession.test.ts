@@ -97,6 +97,42 @@ describe('joining', () => {
   });
 });
 
+describe('join gating and server disconnects', () => {
+  it('ignores signals until the join ack (per connection)', async () => {
+    const t = setup();
+    t.session.start();
+    t.socket.fireConnect();
+    const offer = { from: BOB.id, data: { description: { type: 'offer', sdp: 'o' } } };
+    t.socket.serverEmit('signal', offer);
+    await flush();
+    expect(pcs()).toHaveLength(0);
+    expect(t.session.state).toEqual({ kind: 'connecting' });
+    t.socket.lastAck()({ ok: true, self: { id: 'mmm-self' }, peers: [BOB] });
+    // reconnected but not yet re-acked → still ignored
+    t.socket.fireDisconnect();
+    t.socket.fireConnect();
+    t.socket.serverEmit('signal', offer);
+    await flush();
+    expect(pcs()).toHaveLength(0);
+    t.socket.lastAck()({ ok: true, self: { id: 'mmm-self2' }, peers: [BOB] });
+    t.socket.serverEmit('signal', offer);
+    await flush();
+    expect(pcs()).toHaveLength(1);
+  });
+
+  it("'io server disconnect' → reconnects manually unless ended", async () => {
+    const t = await joined();
+    t.socket.fireDisconnect('io server disconnect');
+    expect(t.socket.connectCalls).toBe(2);
+    expect(t.session.state).toEqual({ kind: 'reconnecting' });
+    t.socket.fireDisconnect('transport close'); // socket.io handles this one itself
+    expect(t.socket.connectCalls).toBe(2);
+    t.session.hangUp();
+    t.socket.fireDisconnect('io server disconnect');
+    expect(t.socket.connectCalls).toBe(2);
+  });
+});
+
 describe('connect timers', () => {
   it('waking at 3000 ms, server-unreachable at 60000 ms, retry → connecting', () => {
     const t = setup();
@@ -459,6 +495,16 @@ describe('connection lifecycle', () => {
     expect(t.socket.connected).toBe(false);
   });
 
+  it('each ICE failure episode gets its own restartIce', async () => {
+    const t = await inCall();
+    t.pc.setIceConnectionState('failed');
+    expect(t.pc.restartIce).toHaveBeenCalledTimes(1);
+    t.pc.setIceConnectionState('connected');
+    t.pc.setConnectionState('connected');
+    t.pc.setIceConnectionState('failed');
+    expect(t.pc.restartIce).toHaveBeenCalledTimes(2);
+  });
+
   it('ice failed then recovered within 15000 ms → stays connected', async () => {
     const t = await inCall();
     t.pc.setIceConnectionState('failed');
@@ -508,6 +554,26 @@ describe('hangUp', () => {
     expect(pcs()).toHaveLength(0);
     expect(t.session.state).toEqual({ kind: 'ended' });
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('hangUp aborts an in-flight default ICE fetch and clears its timer', async () => {
+    let signal: AbortSignal | undefined;
+    vi.stubGlobal('fetch', (_url: string, init: RequestInit) => {
+      signal = init.signal ?? undefined;
+      return new Promise((_res, rej) =>
+        signal?.addEventListener('abort', () => rej(new DOMException('aborted', 'AbortError'))),
+      );
+    });
+    const t = await joined([], { fetchIceServers: undefined });
+    t.socket.serverEmit('peer:joined', BOB);
+    await flush();
+    expect(signal?.aborted).toBe(false);
+    expect(vi.getTimerCount()).toBe(1);
+    t.session.hangUp();
+    await flush();
+    expect(signal?.aborted).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(pcs()).toHaveLength(0);
   });
 
   it('hangUp while connecting clears the connect timers', () => {

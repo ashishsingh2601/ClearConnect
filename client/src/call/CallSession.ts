@@ -76,9 +76,15 @@ function isIceServerList(x: unknown): x is RTCIceServer[] {
   );
 }
 
-async function defaultFetchIceServers(url: string): Promise<RTCIceServer[]> {
+async function defaultFetchIceServers(url: string, cancel: AbortSignal): Promise<RTCIceServer[]> {
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), ICE_FETCH_TIMEOUT_MS);
+  const onCancel = () => {
+    clearTimeout(timer);
+    ctl.abort();
+  };
+  if (cancel.aborted) onCancel();
+  else cancel.addEventListener('abort', onCancel, { once: true });
   try {
     const res = await fetch(`${url}/api/ice`, { signal: ctl.signal });
     if (!res.ok) throw new Error(`ice ${res.status}`);
@@ -88,6 +94,7 @@ async function defaultFetchIceServers(url: string): Promise<RTCIceServer[]> {
     return list;
   } finally {
     clearTimeout(timer);
+    cancel.removeEventListener('abort', onCancel);
   }
 }
 
@@ -110,7 +117,9 @@ export class CallSession {
   private _state: CallState = { kind: 'idle' };
   private socket: AppSocket | null = null;
   private selfId = '';
-  private joined = false;
+  private joined = false; // joined the room at least once (so a disconnect means 'reconnecting')
+  private inRoom = false; // join acked on the current socket connection
+  private readonly cancelFetch = new AbortController(); // aborted on teardown
   private peer: PeerInfo | null = null;
   private ctx: PeerCtx | null = null;
   private iceServers: Promise<RTCIceServer[]> | null = null;
@@ -152,7 +161,7 @@ export class CallSession {
     const socket = make(this.url);
     this.socket = socket;
     socket.on('connect', () => this.onConnect());
-    socket.on('disconnect', () => this.onDisconnect());
+    socket.on('disconnect', (reason) => this.onDisconnect(reason));
     socket.on('peer:joined', (p) => this.onPeerJoined(p));
     socket.on('peer:left', (p) => this.onPeerLeft(p.id));
     socket.on('signal', (m) => this.onSignal(m.from, m.data));
@@ -199,6 +208,7 @@ export class CallSession {
 
   private onConnect(): void {
     if (this.inert || !this.socket) return;
+    this.inRoom = false;
     const socket = this.socket;
     const { roomId, name, sessionId } = this.opts;
     socket.emit('room:join', { roomId, name, sessionId }, (ack: JoinAck) => {
@@ -216,6 +226,7 @@ export class CallSession {
     }
     this.selfId = ack.self.id;
     this.joined = true;
+    this.inRoom = true;
     const previous = this.peer;
     // Our socket id changed, so the other side drops its pc and re-offers: drop ours too.
     this.closePeer();
@@ -230,8 +241,12 @@ export class CallSession {
     this.sendMedia();
   }
 
-  private onDisconnect(): void {
-    if (this.inert || !this.joined || this._state.kind === 'error') return;
+  private onDisconnect(reason: string): void {
+    this.inRoom = false;
+    if (this.inert || this._state.kind === 'error') return;
+    // Socket.IO does not auto-reconnect after a server-side disconnect; do it ourselves.
+    if (reason === 'io server disconnect') this.socket?.connect();
+    if (!this.joined) return;
     this.setState(this.peer ? { kind: 'reconnecting', peer: this.peer } : { kind: 'reconnecting' });
   }
 
@@ -253,7 +268,7 @@ export class CallSession {
   }
 
   private onSignal(from: string, data: SignalData): void {
-    if (this.inert) return;
+    if (this.inert || !this.inRoom) return; // nothing is valid before our join ack
     let ctx = this.ctx;
     if (ctx) {
       if (ctx.peer.id !== from) return; // stale/unknown sender while we have a pc: ignore
@@ -277,7 +292,7 @@ export class CallSession {
   }
 
   private sendMedia(): void {
-    if (this.media && this.joined && this.socket?.connected) {
+    if (this.media && this.inRoom && this.socket?.connected) {
       this.socket.emit('media:state', this.media);
     }
   }
@@ -286,7 +301,9 @@ export class CallSession {
 
   private getIceServers(): Promise<RTCIceServer[]> {
     if (!this.iceServers) {
-      const fetchFn = this.opts.fetchIceServers ?? (() => defaultFetchIceServers(this.url));
+      const fetchFn =
+        this.opts.fetchIceServers ??
+        (() => defaultFetchIceServers(this.url, this.cancelFetch.signal));
       const p = Promise.resolve()
         .then(fetchFn)
         .then((list) => (isIceServerList(list) ? list : STUN_DEFAULT))
@@ -384,6 +401,7 @@ export class CallSession {
   }
 
   private markConnected(ctx: PeerCtx): void {
+    ctx.restartedIce = false; // a later failure episode gets its own restartIce()
     clearTimeout(this.iceFailTimer);
     this.iceFailTimer = undefined;
     this.setState({ kind: 'connected', peer: ctx.peer });
@@ -482,10 +500,13 @@ export class CallSession {
     this.clearConnectTimers();
     this.closePeer();
     const socket = this.socket;
-    const wasJoined = this.joined;
-    this.joined = false; // before disconnect(), which fires 'disconnect' synchronously
+    const wasInRoom = this.inRoom;
+    // Cleared before disconnect(), which fires 'disconnect' synchronously.
+    this.joined = false;
+    this.inRoom = false;
+    this.cancelFetch.abort();
     if (socket) {
-      if (wasJoined && socket.connected) socket.emit('room:leave');
+      if (wasInRoom && socket.connected) socket.emit('room:leave');
       socket.off();
       socket.disconnect();
     }
