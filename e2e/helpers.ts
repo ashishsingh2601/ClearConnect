@@ -2,7 +2,7 @@ import { expect, type Browser, type BrowserContext, type Page } from '@playwrigh
 
 declare global {
   interface Window {
-    __ccDebug?: { dropSocket(): void };
+    __ccDebug?: { dropSocket(): void; openDuplicateSession(): Promise<boolean> };
   }
 }
 

@@ -19,9 +19,14 @@ import { CallEnded } from '../components/room/CallEnded';
 import { InCall } from '../components/room/InCall';
 import { PreJoin, type MediaProblem } from '../components/room/PreJoin';
 import { RoomMessage } from '../components/room/RoomMessage';
+import { prewarmSignaling } from '../lib/prewarm';
 import { getSavedName, saveName } from '../lib/storage';
+import type { CallError } from '../call/CallSession';
 
 type Kind = 'audio' | 'video';
+
+/** Errors with no way back into this call attempt: camera and mic are turned off. */
+const TERMINAL_ERRORS: readonly CallError[] = ['room-full', 'invalid-room', 'replaced'];
 
 function useStartNewCall() {
   const navigate = useNavigate();
@@ -31,6 +36,7 @@ function useStartNewCall() {
 /** Route element for /r/:roomId. Keyed so a different room starts from a clean slate. */
 export function Room() {
   const { roomId = '' } = useParams();
+  useEffect(() => prewarmSignaling(), []);
   return <RoomGate key={roomId} roomId={roomId} />;
 }
 
@@ -68,7 +74,10 @@ function isLive(stream: MediaStream): boolean {
   return tracks.length > 0 && tracks.every((t) => t.readyState === 'live');
 }
 
-/** prejoin → call → ended. Owns the local stream; stops its tracks when the page unmounts. */
+/**
+ * prejoin → call → ended. Owns the local stream; stops its tracks on hang up, on a terminal error
+ * and when the page unmounts.
+ */
 function RoomFlow({ roomId }: { roomId: string }) {
   const [phase, setPhase] = useState<'prejoin' | 'call' | 'ended'>('prejoin');
   const [stream, setStream] = useState<MediaStream | null>(null);
@@ -91,23 +100,25 @@ function RoomFlow({ roomId }: { roomId: string }) {
     };
   }, []);
 
-  async function enableMedia(opts: { video?: boolean } = {}) {
+  async function enableMedia(opts: { video?: boolean } = {}): Promise<MediaStream | null> {
     setBusy(true);
     try {
       const s = await acquireMedia(opts.video === false ? { video: false } : {});
       if (!mountedRef.current) {
         stopStream(s);
-        return;
+        return null;
       }
       if (streamRef.current && streamRef.current !== s) stopStream(streamRef.current);
       streamRef.current = s;
       setStream(s);
       setMedia(mediaOf(s));
       setProblem(null);
+      return s;
     } catch (err) {
-      if (!mountedRef.current) return;
+      if (!mountedRef.current) return null;
       const kind = err instanceof LocalMediaError ? err.kind : classifyMediaError(err);
       setProblem({ kind, audioOnly: opts.video === false });
+      return null;
     } finally {
       if (mountedRef.current) setBusy(false);
     }
@@ -140,13 +151,33 @@ function RoomFlow({ roomId }: { roomId: string }) {
     }
     setPhase('prejoin');
   }, [stream]);
+  /** Turn the camera and mic off. The stream object stays (CallScreen may still render). */
+  const stopTracks = useCallback(() => stopStream(streamRef.current), []);
+  const releaseStream = useCallback(() => {
+    stopStream(streamRef.current);
+    streamRef.current = null;
+    setStream(null);
+  }, []);
   // Stable so CallScreen's effect only re-runs when the call state changes.
-  const onEnded = useCallback(() => setPhase('ended'), []);
+  const onEnded = useCallback(() => {
+    releaseStream(); // Rejoin goes to pre-join, where "Turn on camera & mic" re-acquires
+    setPhase('ended');
+  }, [releaseStream]);
   const onInvalidName = useCallback(() => {
     setNameRejected(true);
     backToPreJoin();
   }, [backToPreJoin]);
   const onRejoin = useCallback(() => setAttempt((a) => a + 1), []);
+  /** "Use it here": take the seat back from the other tab with fresh media. */
+  function onTakeOver() {
+    releaseStream();
+    setPhase('prejoin'); // shows progress, and the problem if media is now blocked
+    void enableMedia().then((s) => {
+      if (!s) return;
+      setAttempt((a) => a + 1);
+      setPhase('call');
+    });
+  }
 
   if (phase === 'call' && stream) {
     return (
@@ -160,6 +191,8 @@ function RoomFlow({ roomId }: { roomId: string }) {
         onEnded={onEnded}
         onInvalidName={onInvalidName}
         onRejoin={onRejoin}
+        onTerminalError={stopTracks}
+        onTakeOver={onTakeOver}
       />
     );
   }
@@ -194,11 +227,13 @@ interface CallScreenProps {
   onEnded: () => void;
   onInvalidName: () => void;
   onRejoin: () => void;
+  onTerminalError: () => void;
+  onTakeOver: () => void;
 }
 
 /** One call attempt: remounted (new key) for "Try again", which creates a fresh CallSession. */
 function CallScreen(props: CallScreenProps) {
-  const { onEnded, onInvalidName } = props;
+  const { onEnded, onInvalidName, onTerminalError } = props;
   const startNew = useStartNewCall();
   const call = useCall({
     roomId: props.roomId,
@@ -220,6 +255,10 @@ function CallScreen(props: CallScreenProps) {
     if (ended) onEnded();
     else if (invalidName) onInvalidName();
   }, [ended, invalidName, onEnded, onInvalidName]);
+  const terminal = state.kind === 'error' && TERMINAL_ERRORS.includes(state.error);
+  useEffect(() => {
+    if (terminal) onTerminalError();
+  }, [terminal, onTerminalError]);
 
   if (state.kind === 'error') {
     switch (state.error) {
@@ -235,6 +274,13 @@ function CallScreen(props: CallScreenProps) {
           <RoomMessage
             title="This link isn't valid"
             action={{ label: 'Start a new call', onClick: startNew }}
+          />
+        );
+      case 'replaced':
+        return (
+          <RoomMessage
+            title="This call is open in another tab."
+            action={{ label: 'Use it here', onClick: props.onTakeOver }}
           />
         );
       case 'server-unreachable':

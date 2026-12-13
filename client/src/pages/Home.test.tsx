@@ -1,9 +1,12 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { ROOM_ID_RE } from '@clearconnect/shared';
 import { Home } from './Home';
+
+const prewarm = vi.hoisted(() => vi.fn());
+vi.mock('../lib/prewarm', () => ({ prewarmSignaling: prewarm }));
 
 function Where() {
   return <p data-testid="path">{useLocation().pathname}</p>;
@@ -22,6 +25,11 @@ function setup() {
 }
 
 describe('Home', () => {
+  it('pre-warms the signaling server on mount', () => {
+    setup();
+    expect(prewarm).toHaveBeenCalled();
+  });
+
   it('shows the heading', () => {
     setup();
     expect(screen.getByRole('heading', { name: 'ClearConnect' })).toBeInTheDocument();
@@ -39,7 +47,9 @@ describe('Home', () => {
     const user = setup();
     await user.type(screen.getByLabelText('Join with a code or link'), 'nope');
     await user.click(screen.getByRole('button', { name: 'Join' }));
-    expect(screen.getByRole('alert')).toHaveTextContent("That doesn't look like a ClearConnect link.");
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      "That doesn't look like a ClearConnect link.",
+    );
   });
 
   it('clears the alert when the input changes', async () => {

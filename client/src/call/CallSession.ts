@@ -12,7 +12,12 @@ import { SIGNALING_URL } from '../lib/config';
 import { Emitter } from './emitter';
 
 export type CallError =
-  'room-full' | 'invalid-room' | 'invalid-name' | 'server-unreachable' | 'peer-connection-failed';
+  | 'room-full'
+  | 'invalid-room'
+  | 'invalid-name'
+  | 'server-unreachable'
+  | 'peer-connection-failed'
+  | 'replaced'; // the same sessionId joined from elsewhere (e.g. a duplicated tab)
 export type CallState =
   | { kind: 'idle' }
   | { kind: 'connecting' } // socket connecting
@@ -35,7 +40,7 @@ export interface CallSessionOptions {
   createSocket?: (url: string) => AppSocket;
   createPeerConnection?: (cfg: RTCConfiguration) => RTCPeerConnection;
   fetchIceServers?: () => Promise<RTCIceServer[]>; // default GET `${url}/api/ice`, STUN fallback on any error
-  timeouts?: { wakingMs?: number; unreachableMs?: number; iceFailMs?: number }; // 3000 / 60000 / 15000
+  timeouts?: { wakingMs?: number; unreachableMs?: number; iceFailMs?: number }; // 3000 / 90000 / 15000
 }
 
 type Events = {
@@ -133,7 +138,7 @@ export class CallSession {
     this.url = opts.signalingUrl ?? SIGNALING_URL;
     this.timeouts = {
       wakingMs: opts.timeouts?.wakingMs ?? 3000,
-      unreachableMs: opts.timeouts?.unreachableMs ?? 60000,
+      unreachableMs: opts.timeouts?.unreachableMs ?? 90000, // Render cold start can take ~1 min
       iceFailMs: opts.timeouts?.iceFailMs ?? 15000,
     };
   }
@@ -157,7 +162,11 @@ export class CallSession {
     const make =
       this.opts.createSocket ??
       ((url: string) =>
-        io(url, { autoConnect: false, transports: ['websocket', 'polling'] }) as AppSocket);
+        io(url, {
+          autoConnect: false,
+          transports: ['websocket', 'polling'],
+          tryAllTransports: true, // fall back to polling when WebSocket is blocked
+        }) as AppSocket);
     const socket = make(this.url);
     this.socket = socket;
     socket.on('connect', () => this.onConnect());
@@ -165,6 +174,7 @@ export class CallSession {
     socket.on('peer:joined', (p) => this.onPeerJoined(p));
     socket.on('peer:left', (p) => this.onPeerLeft(p.id));
     socket.on('signal', (m) => this.onSignal(m.from, m.data));
+    socket.on('session:replaced', () => this.onReplaced());
     socket.on('peer:media', (m) => {
       if (this.inert || m.id !== this.peer?.id) return;
       this.emitter.emit('remoteMedia', { audio: m.audio, video: m.video });
@@ -195,6 +205,30 @@ export class CallSession {
     if (this.inert || this._state.kind === 'error' || !this.socket) return;
     this.socket.disconnect();
     this.socket.connect();
+  }
+
+  /**
+   * Test hook (dev only via window.__ccDebug): open a second, signaling-only socket with the same
+   * sessionId and join the same room while this one stays connected, like a duplicated tab. The
+   * server evicts this session's socket. The duplicate never negotiates media; it closes itself
+   * when it is replaced in turn (or its join is refused). Resolves with whether it joined.
+   */
+  debugOpenDuplicateSession(): Promise<boolean> {
+    const dup = io(this.url, { forceNew: true }) as AppSocket;
+    const close = () => {
+      dup.off();
+      dup.disconnect();
+    };
+    dup.on('session:replaced', close);
+    const { roomId, name, sessionId } = this.opts;
+    return new Promise((resolve) => {
+      dup.on('connect', () => {
+        dup.emit('room:join', { roomId, name, sessionId }, (ack: JoinAck) => {
+          if (!ack.ok) close();
+          resolve(ack.ok);
+        });
+      });
+    });
   }
 
   // ---------------------------------------------------------------- socket
@@ -251,10 +285,24 @@ export class CallSession {
   private onDisconnect(reason: string): void {
     this.inRoom = false;
     if (this.inert || this._state.kind === 'error') return;
-    // Socket.IO does not auto-reconnect after a server-side disconnect; do it ourselves.
-    if (reason === 'io server disconnect') this.socket?.connect();
+    if (reason === 'io server disconnect') {
+      // The server only disconnects a joined socket when its sessionId rejoined elsewhere.
+      // Reconnecting would evict the other tab, which would evict us, forever: stop here.
+      if (this.joined) {
+        this.fail('replaced');
+        return;
+      }
+      // Socket.IO does not auto-reconnect after a server-side disconnect; do it ourselves.
+      this.socket?.connect();
+    }
     if (!this.joined) return;
     this.setState(this.peer ? { kind: 'reconnecting', peer: this.peer } : { kind: 'reconnecting' });
+  }
+
+  private onReplaced(): void {
+    if (this.inert) return;
+    this.inRoom = false; // the server already removed us: no room:leave
+    this.fail('replaced');
   }
 
   private onPeerJoined(p: PeerInfo): void {

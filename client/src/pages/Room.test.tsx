@@ -17,6 +17,7 @@ const h = vi.hoisted(() => {
     setMediaState = vi.fn();
     hangUp = vi.fn(() => this.emit('state', { kind: 'ended' }));
     debugDropSocket = vi.fn();
+    debugOpenDuplicateSession = vi.fn(async () => true);
     constructor(opts: Record<string, unknown>) {
       this.opts = opts;
       FakeSession.instances.push(this);
@@ -38,9 +39,11 @@ const h = vi.hoisted(() => {
     isCallSupported: vi.fn(() => true),
     setTrackEnabled: vi.fn(),
     stopStream: vi.fn(),
+    prewarm: vi.fn(),
   };
 });
 
+vi.mock('../lib/prewarm', () => ({ prewarmSignaling: h.prewarm }));
 vi.mock('../call/CallSession', () => ({ CallSession: h.FakeSession }));
 vi.mock('../call/media', async (importOriginal) => {
   const real = await importOriginal<typeof import('../call/media')>();
@@ -116,6 +119,11 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe('Room: gating', () => {
+  it('pre-warms the signaling server on mount', () => {
+    renderRoom();
+    expect(h.prewarm).toHaveBeenCalled();
+  });
+
   it('invalid room id → "This link isn\'t valid" + Start a new call', () => {
     renderRoom('/r/not-valid');
     expect(screen.getByText("This link isn't valid")).toBeInTheDocument();
@@ -291,16 +299,105 @@ describe('Room: in call', () => {
     expect(screen.getByLabelText('Your name')).toBeInTheDocument();
   });
 
-  it('Hang up calls hangUp, shows "Call ended"; Rejoin returns to pre-join keeping media', async () => {
+  it('Hang up stops the local tracks (camera and mic go off)', async () => {
     await joinAs();
+    const stream = await (h.acquireMedia.mock.results[0]?.value as Promise<MediaStream>);
     setState({ kind: 'waiting' });
+    expect(h.stopStream).not.toHaveBeenCalled();
     fireEvent.click(btn('Hang up'));
     expect(session().hangUp).toHaveBeenCalled();
     expect(screen.getByText('Call ended')).toBeInTheDocument();
-    expect(h.stopStream).not.toHaveBeenCalled();
+    expect(h.stopStream).toHaveBeenCalledWith(stream);
+  });
+
+  it('the session ending by itself (e.g. pagehide) also stops the local tracks', async () => {
+    await joinAs();
+    const stream = await (h.acquireMedia.mock.results[0]?.value as Promise<MediaStream>);
+    setState({ kind: 'ended' });
+    expect(screen.getByText('Call ended')).toBeInTheDocument();
+    expect(h.stopStream).toHaveBeenCalledWith(stream);
+  });
+
+  it('Rejoin returns to pre-join without media; "Turn on camera & mic" re-acquires', async () => {
+    await joinAs();
+    setState({ kind: 'waiting' });
+    fireEvent.click(btn('Hang up'));
     fireEvent.click(btn('Rejoin'));
-    expect(btn('Join')).toBeEnabled();
+    expect(btn('Join')).toBeDisabled();
     expect(h.acquireMedia).toHaveBeenCalledTimes(1);
+    await turnOn();
+    expect(h.acquireMedia).toHaveBeenCalledTimes(2);
+    expect(btn('Join')).toBeEnabled();
+    await act(async () => {
+      fireEvent.click(btn('Join'));
+    });
+    expect(h.FakeSession.instances).toHaveLength(2);
+    expect(session().opts.localStream).toBe(
+      await (h.acquireMedia.mock.results[1]?.value as Promise<MediaStream>),
+    );
+  });
+
+  it.each([
+    ['room-full', 'This call already has two people.'],
+    ['invalid-room', "This link isn't valid"],
+    ['replaced', 'This call is open in another tab.'],
+  ] as const)('terminal error %s stops the local tracks', async (error, title) => {
+    await joinAs();
+    const stream = await (h.acquireMedia.mock.results[0]?.value as Promise<MediaStream>);
+    setState({ kind: 'error', error });
+    expect(screen.getByText(title)).toBeInTheDocument();
+    expect(h.stopStream).toHaveBeenCalledWith(stream);
+  });
+
+  it('server-unreachable and peer-connection-failed keep the tracks (Try again reuses them)', async () => {
+    await joinAs();
+    setState({ kind: 'error', error: 'server-unreachable' });
+    setState({ kind: 'error', error: 'peer-connection-failed' });
+    expect(h.stopStream).not.toHaveBeenCalled();
+  });
+
+  it('error replaced → "open in another tab"; Use it here re-acquires media and rejoins', async () => {
+    await joinAs();
+    setState({ kind: 'connected', peer: { id: 'p', name: 'Bob' } });
+    setState({ kind: 'error', error: 'replaced' });
+    expect(
+      screen.getByRole('heading', { name: 'This call is open in another tab.' }),
+    ).toHaveFocus();
+    expect(screen.getByRole('link', { name: 'Back to home' })).toBeInTheDocument();
+    const first = session();
+    await act(async () => {
+      fireEvent.click(btn('Use it here'));
+    });
+    expect(h.acquireMedia).toHaveBeenCalledTimes(2);
+    expect(h.FakeSession.instances).toHaveLength(2);
+    expect(first.hangUp).toHaveBeenCalled();
+    expect(session().start).toHaveBeenCalled();
+    expect(session().opts).toMatchObject({ roomId: 'abc-defg-hjk', name: 'Ann' });
+    expect(session().opts.localStream).toBe(
+      await (h.acquireMedia.mock.results[1]?.value as Promise<MediaStream>),
+    );
+  });
+
+  it('error replaced → Use it here with media blocked lands on pre-join with the problem', async () => {
+    await joinAs();
+    setState({ kind: 'error', error: 'replaced' });
+    h.acquireMedia.mockRejectedValueOnce(new LocalMediaError('denied'));
+    await act(async () => {
+      fireEvent.click(btn('Use it here'));
+    });
+    expect(h.FakeSession.instances).toHaveLength(1);
+    expect(
+      screen.getByText(
+        "Camera and microphone are blocked. Allow them in your browser's site settings, then try again.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it('error replaced → Back to home goes home', async () => {
+    await joinAs();
+    setState({ kind: 'error', error: 'replaced' });
+    fireEvent.click(screen.getByRole('link', { name: 'Back to home' }));
+    expect(screen.getByText('Home page')).toBeInTheDocument();
   });
 
   it('toggling the mic calls setTrackEnabled and setMediaState', async () => {
@@ -333,10 +430,12 @@ describe('Room: in call', () => {
     expect(live[0]?.start).toHaveBeenCalled();
   });
 
-  it('exposes window.__ccDebug.dropSocket in dev and removes it on cleanup', async () => {
+  it('exposes window.__ccDebug in dev and removes it on cleanup', async () => {
     await joinAs();
     window.__ccDebug?.dropSocket();
     expect(session().debugDropSocket).toHaveBeenCalled();
+    await expect(window.__ccDebug?.openDuplicateSession()).resolves.toBe(true);
+    expect(session().debugOpenDuplicateSession).toHaveBeenCalled();
     cleanupRoom();
     expect(window.__ccDebug).toBeUndefined();
   });

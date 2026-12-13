@@ -114,6 +114,95 @@ test('reconnect keeps the seat after the socket drops', async ({ browser }) => {
   }
 });
 
+test('a duplicate session takes the seat; the old tab stops, "Use it here" takes it back', async ({
+  browser,
+}) => {
+  const users: Awaited<ReturnType<typeof newUser>>[] = [];
+  try {
+    const A = await newUser(browser);
+    users.push(A);
+    const B = await newUser(browser);
+    users.push(B);
+    await connectPair(A.page, B.page);
+    const tagStream = (page: Page) =>
+      remoteVideo(page).evaluate((el) => {
+        const stream = (el as HTMLVideoElement).srcObject as
+          (MediaStream & { old?: boolean }) | null;
+        if (stream) stream.old = true;
+        return stream !== null;
+      });
+    expect(await tagStream(A.page)).toBe(true);
+    expect(await tagStream(B.page)).toBe(true);
+
+    // A second, signaling-only socket with A's sessionId joins while A's socket stays connected
+    // (a duplicated tab). The server evicts A's original socket, which must stop for good, not
+    // reconnect and evict the duplicate back (the old ping-pong).
+    expect(await A.page.evaluate(() => window.__ccDebug!.openDuplicateSession())).toBe(true);
+    await expect(
+      A.page.getByRole('heading', { name: 'This call is open in another tab.' }),
+    ).toBeVisible();
+    // B now sees the duplicate in A's seat (it never answers, so B stays "connecting").
+    await expect(B.page.getByText('Connecting to Ann…')).toBeVisible();
+    // Still settled a moment later: A did not reconnect and take the seat back by itself.
+    await A.page.waitForTimeout(1500);
+    await expect(
+      A.page.getByRole('heading', { name: 'This call is open in another tab.' }),
+    ).toBeVisible();
+    await expect(B.page.getByText('Connecting to Ann…')).toBeVisible();
+
+    // Explicit user action: this tab takes the seat back (evicting the duplicate).
+    await A.page.getByRole('button', { name: 'Use it here' }).click();
+    const hasFreshStream = (page: Page) =>
+      remoteVideo(page).evaluate((el) => {
+        const stream = (el as HTMLVideoElement).srcObject as
+          (MediaStream & { old?: boolean }) | null;
+        return stream !== null && !stream.old;
+      });
+    await expect.poll(() => hasFreshStream(A.page), { timeout: 20_000 }).toBe(true);
+    await expect.poll(() => hasFreshStream(B.page), { timeout: 20_000 }).toBe(true);
+    await expectRemoteVideoPlaying(A.page);
+    await expectRemoteVideoPlaying(B.page);
+    await expect(A.page.getByText('Ben', { exact: true })).toBeVisible();
+    await expect(B.page.getByText('Ann', { exact: true })).toBeVisible();
+  } finally {
+    await Promise.allSettled(users.map((u) => u.context.close()));
+  }
+});
+
+test('hang up turns the camera off; Rejoin asks for it again', async ({ browser }) => {
+  const users: Awaited<ReturnType<typeof newUser>>[] = [];
+  try {
+    const A = await newUser(browser);
+    users.push(A);
+    const B = await newUser(browser);
+    users.push(B);
+    // Record every local track the page acquires so we can check they are stopped.
+    await A.context.addInitScript(() => {
+      const w = window as unknown as { __tracks: MediaStreamTrack[] };
+      w.__tracks = [];
+      const md = navigator.mediaDevices;
+      const orig = md.getUserMedia.bind(md);
+      md.getUserMedia = async (c) => {
+        const s = await orig(c);
+        w.__tracks.push(...s.getTracks());
+        return s;
+      };
+    });
+    await connectPair(A.page, B.page);
+    await A.page.getByRole('button', { name: 'Hang up' }).click();
+    await expect(A.page.getByRole('heading', { name: 'Call ended' })).toBeVisible();
+    const states = await A.page.evaluate(() =>
+      (window as unknown as { __tracks: MediaStreamTrack[] }).__tracks.map((t) => t.readyState),
+    );
+    expect(states.length).toBeGreaterThan(0);
+    expect(states.every((s) => s === 'ended')).toBe(true);
+    await A.page.getByRole('button', { name: 'Rejoin' }).click();
+    await expect(A.page.getByRole('button', { name: 'Turn on camera & mic' })).toBeVisible();
+  } finally {
+    await Promise.allSettled(users.map((u) => u.context.close()));
+  }
+});
+
 test('deep link on a mobile viewport keeps Join on screen', async ({ browser }) => {
   const users: Awaited<ReturnType<typeof newUser>>[] = [];
   try {

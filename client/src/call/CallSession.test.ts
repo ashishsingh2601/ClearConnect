@@ -120,28 +120,64 @@ describe('join gating and server disconnects', () => {
     expect(pcs()).toHaveLength(1);
   });
 
-  it("'io server disconnect' → reconnects manually unless ended", async () => {
+  it("'io server disconnect' after joining → terminal 'replaced', no reconnect", async () => {
+    const t = await joined([BOB]);
+    t.socket.fireDisconnect('io server disconnect');
+    expect(t.session.state).toEqual({ kind: 'error', error: 'replaced' });
+    expect(t.socket.connectCalls).toBe(1);
+    vi.advanceTimersByTime(120000);
+    expect(t.socket.connectCalls).toBe(1);
+    // inert afterwards
+    t.socket.fireConnect();
+    expect(t.socket.emitted('room:join')).toHaveLength(1);
+  });
+
+  it("'session:replaced' → tears down and goes to terminal 'replaced'", async () => {
+    const t = await joined([BOB]);
+    t.socket.serverEmit('signal', {
+      from: BOB.id,
+      data: { description: { type: 'offer', sdp: 'o' } },
+    });
+    await flush();
+    expect(pcs()).toHaveLength(1);
+    t.socket.serverEmit('session:replaced');
+    expect(t.session.state).toEqual({ kind: 'error', error: 'replaced' });
+    expect(lastPc().close).toHaveBeenCalled();
+    expect(t.socket.disconnectCalls).toBe(1);
+    expect(t.socket.emitted('room:leave')).toHaveLength(0); // the server already removed us
+    t.socket.fireDisconnect('io server disconnect');
+    expect(t.socket.connectCalls).toBe(1);
+    expect(t.session.state).toEqual({ kind: 'error', error: 'replaced' });
+  });
+
+  it("transport close still auto-reconnects (socket.io's own loop) → reconnecting", async () => {
     const t = await joined();
-    t.socket.fireDisconnect('io server disconnect');
-    expect(t.socket.connectCalls).toBe(2);
+    t.socket.fireDisconnect('transport close');
+    expect(t.socket.connectCalls).toBe(1);
     expect(t.session.state).toEqual({ kind: 'reconnecting' });
-    t.socket.fireDisconnect('transport close'); // socket.io handles this one itself
-    expect(t.socket.connectCalls).toBe(2);
-    t.session.hangUp();
+  });
+
+  it("'io server disconnect' before ever joining → reconnects manually", () => {
+    const t = setup();
+    t.session.start();
+    t.socket.fireConnect();
     t.socket.fireDisconnect('io server disconnect');
     expect(t.socket.connectCalls).toBe(2);
+    expect(t.session.state).toEqual({ kind: 'connecting' });
   });
 });
 
 describe('connect timers', () => {
-  it('waking at 3000 ms, server-unreachable at 60000 ms, retry → connecting', () => {
+  it('waking at 3000 ms, server-unreachable at 90000 ms, retry → connecting', () => {
     const t = setup();
     t.session.start();
     vi.advanceTimersByTime(2999);
     expect(t.session.state.kind).toBe('connecting');
     vi.advanceTimersByTime(1);
     expect(t.session.state).toEqual({ kind: 'waking' });
-    vi.advanceTimersByTime(60000 - 3000);
+    vi.advanceTimersByTime(90000 - 3000 - 1);
+    expect(t.session.state).toEqual({ kind: 'waking' });
+    vi.advanceTimersByTime(1);
     expect(t.session.state).toEqual({ kind: 'error', error: 'server-unreachable' });
     expect(t.socket.disconnectCalls).toBe(1);
 

@@ -5,7 +5,7 @@ import { CallSession, type CallState } from './CallSession';
 
 declare global {
   interface Window {
-    __ccDebug?: { dropSocket(): void };
+    __ccDebug?: { dropSocket(): void; openDuplicateSession(): Promise<boolean> };
   }
 }
 
@@ -78,7 +78,12 @@ export function useCall({
 
     const onPageHide = () => s.hangUp();
     window.addEventListener('pagehide', onPageHide);
-    const debug = import.meta.env.DEV ? { dropSocket: () => s.debugDropSocket() } : null;
+    const debug = import.meta.env.DEV
+      ? {
+          dropSocket: () => s.debugDropSocket(),
+          openDuplicateSession: () => s.debugOpenDuplicateSession(),
+        }
+      : null;
     if (debug) window.__ccDebug = debug;
 
     return () => {

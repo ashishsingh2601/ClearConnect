@@ -1,12 +1,14 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router';
 import { generateRoomId } from '@clearconnect/shared';
+import { prewarmSignaling } from '../lib/prewarm';
 import { parseRoomInput } from '../lib/roomInput';
 
 export function Home() {
   const navigate = useNavigate();
   const [value, setValue] = useState('');
   const [error, setError] = useState(false);
+  useEffect(() => prewarmSignaling(), []); // wake a sleeping server while the user decides
 
   function join(e: FormEvent) {
     e.preventDefault();
@@ -23,7 +25,9 @@ export function Home() {
     <main className="mx-auto flex min-h-dvh w-full max-w-md flex-col justify-center gap-8 p-6">
       <header className="text-center">
         <h1 className="text-3xl font-semibold">ClearConnect</h1>
-        <p className="mt-2 text-slate-400">Free 1:1 video calls. Share a link, talk face to face.</p>
+        <p className="mt-2 text-slate-400">
+          Free 1:1 video calls. Share a link, talk face to face.
+        </p>
       </header>
 
       <button
