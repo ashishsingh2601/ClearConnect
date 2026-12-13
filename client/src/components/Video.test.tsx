@@ -48,4 +48,28 @@ describe('Video', () => {
     expect(play).toHaveBeenCalledTimes(2);
     expect(screen.queryByRole('button', { name: 'Tap to start audio' })).toBeNull();
   });
+
+  it('resets "Tap to start audio" when the stream changes (to another stream or null)', async () => {
+    play.mockRejectedValueOnce(new DOMException('blocked', 'NotAllowedError'));
+    let r!: ReturnType<typeof render>;
+    await act(async () => {
+      r = render(<Video stream={A} label="Remote" />);
+    });
+    expect(screen.getByRole('button', { name: 'Tap to start audio' })).toBeInTheDocument();
+    play.mockReturnValueOnce(new Promise<void>(() => undefined)); // B's play() never settles
+    await act(async () => {
+      r.rerender(<Video stream={B} label="Remote" />);
+    });
+    expect(screen.queryByRole('button', { name: 'Tap to start audio' })).toBeNull();
+
+    play.mockRejectedValueOnce(new DOMException('blocked', 'NotAllowedError'));
+    await act(async () => {
+      r.rerender(<Video stream={A} label="Remote" />);
+    });
+    expect(screen.getByRole('button', { name: 'Tap to start audio' })).toBeInTheDocument();
+    await act(async () => {
+      r.rerender(<Video stream={null} label="Remote" />);
+    });
+    expect(screen.queryByRole('button', { name: 'Tap to start audio' })).toBeNull();
+  });
 });

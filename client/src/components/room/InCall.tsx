@@ -1,6 +1,7 @@
 import { PhoneOff } from 'lucide-react';
 import type { MediaState } from '@clearconnect/shared';
 import type { CallState } from '../../call/CallSession';
+import { useFocusOnMount } from '../../hooks/useFocusOnMount';
 import { roomUrl } from '../../lib/roomInput';
 import { ShareLink } from '../ShareLink';
 import { Video } from '../Video';
@@ -39,6 +40,7 @@ export function InCall(props: InCallProps) {
   const connected = state.kind === 'connected';
   const peerName = connected ? state.peer.name : '';
   const status = statusText(state);
+  const hangUpRef = useFocusOnMount<HTMLButtonElement>();
 
   return (
     <main className="relative h-dvh w-full overflow-hidden bg-black text-white">
@@ -57,17 +59,16 @@ export function InCall(props: InCallProps) {
         </div>
       )}
 
-      {status !== null && (
-        <div className="absolute inset-x-0 top-1/4 mx-auto flex w-full max-w-md flex-col items-center gap-3 px-6 text-center">
+      <div className="absolute inset-x-0 top-1/4 mx-auto flex w-full max-w-md flex-col items-center gap-3 px-6 text-center">
+        {/* Always mounted so screen readers announce every change. */}
+        <div role="status" aria-live="polite" className="flex flex-col items-center gap-1">
           {state.kind === 'waiting' && state.lastLeft && (
             <p className="text-slate-300">{`${state.lastLeft} left`}</p>
           )}
-          <p role="status" className="text-lg font-medium">
-            {status}
-          </p>
-          {state.kind === 'waiting' && <ShareLink url={roomUrl(props.roomId)} />}
+          {status !== null && <p className="text-lg font-medium">{status}</p>}
         </div>
-      )}
+        {state.kind === 'waiting' && <ShareLink url={roomUrl(props.roomId)} />}
+      </div>
 
       <Video
         stream={props.localStream}
@@ -84,6 +85,7 @@ export function InCall(props: InCallProps) {
           onToggle={props.onToggle}
         />
         <button
+          ref={hangUpRef}
           type="button"
           onClick={props.onHangUp}
           className="inline-flex min-h-12 items-center gap-2 rounded-full bg-red-600 px-5 font-medium"

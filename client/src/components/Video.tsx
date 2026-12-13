@@ -18,6 +18,12 @@ export function Video({
 }: VideoProps) {
   const ref = useRef<HTMLVideoElement>(null);
   const [blocked, setBlocked] = useState(false);
+  // A new stream (or none) starts unblocked; reset during render, not in an effect.
+  const [boundStream, setBoundStream] = useState(stream);
+  if (boundStream !== stream) {
+    setBoundStream(stream);
+    setBlocked(false);
+  }
 
   useEffect(() => {
     const el = ref.current;

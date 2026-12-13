@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import {
   generateRoomId,
@@ -41,12 +41,16 @@ function RoomGate({ roomId }: { roomId: string }) {
       <RoomMessage
         title="This link isn't valid"
         action={{ label: 'Start a new call', onClick: startNew }}
+        focus={false}
       />
     );
   }
   if (!isCallSupported()) {
     return (
-      <RoomMessage title="Your browser can't make video calls. Try the latest Chrome, Safari, Firefox or Edge." />
+      <RoomMessage
+        title="Your browser can't make video calls. Try the latest Chrome, Safari, Firefox or Edge."
+        focus={false}
+      />
     );
   }
   return <RoomFlow roomId={roomId} />;
@@ -128,14 +132,21 @@ function RoomFlow({ roomId }: { roomId: string }) {
     setPhase('call');
   }
 
-  function backToPreJoin() {
+  const backToPreJoin = useCallback(() => {
     if (stream && !isLive(stream)) {
       stopStream(stream);
       streamRef.current = null;
       setStream(null);
     }
     setPhase('prejoin');
-  }
+  }, [stream]);
+  // Stable so CallScreen's effect only re-runs when the call state changes.
+  const onEnded = useCallback(() => setPhase('ended'), []);
+  const onInvalidName = useCallback(() => {
+    setNameRejected(true);
+    backToPreJoin();
+  }, [backToPreJoin]);
+  const onRejoin = useCallback(() => setAttempt((a) => a + 1), []);
 
   if (phase === 'call' && stream) {
     return (
@@ -146,12 +157,9 @@ function RoomFlow({ roomId }: { roomId: string }) {
         stream={stream}
         media={media}
         onToggle={toggle}
-        onEnded={() => setPhase('ended')}
-        onInvalidName={() => {
-          setNameRejected(true);
-          backToPreJoin();
-        }}
-        onRejoin={() => setAttempt((a) => a + 1)}
+        onEnded={onEnded}
+        onInvalidName={onInvalidName}
+        onRejoin={onRejoin}
       />
     );
   }
@@ -172,6 +180,7 @@ function RoomFlow({ roomId }: { roomId: string }) {
       onEnableMedia={(opts) => void enableMedia(opts)}
       onToggle={toggle}
       onJoin={join}
+      focusHeading={attempt > 0}
     />
   );
 }

@@ -342,6 +342,58 @@ describe('Room: in call', () => {
   });
 });
 
+describe('Room: live status region', () => {
+  it('one status region stays mounted and holds both "<name> left" and the status text', async () => {
+    await joinAs();
+    setState({ kind: 'waiting', lastLeft: 'Bob' });
+    const region = screen.getByRole('status');
+    expect(region).toHaveAttribute('aria-live', 'polite');
+    expect(region).toHaveTextContent('Bob left');
+    expect(region).toHaveTextContent('Waiting for someone to join');
+    setState({ kind: 'connecting-peer', peer: { id: 'p', name: 'Cy' } });
+    expect(screen.getByRole('status')).toBe(region);
+    expect(region).toHaveTextContent('Connecting to Cy…');
+    setState({ kind: 'connected', peer: { id: 'p', name: 'Cy' } });
+    expect(screen.getByRole('status')).toBe(region);
+    expect(region).not.toHaveTextContent('Connecting');
+  });
+});
+
+describe('Room: focus management', () => {
+  const heading = (name: string) => screen.getByRole('heading', { name });
+
+  it('does not move focus on first load', () => {
+    renderRoom();
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it('call → Hang up focused; ended → heading; rejoin → pre-join heading', async () => {
+    await joinAs();
+    expect(btn('Hang up')).toHaveFocus();
+    fireEvent.click(btn('Hang up'));
+    expect(heading('Call ended')).toHaveFocus();
+    expect(heading('Call ended')).toHaveAttribute('tabindex', '-1');
+    fireEvent.click(btn('Rejoin'));
+    expect(heading('Ready to join?')).toHaveFocus();
+  });
+
+  it('error screen → its heading is focused', async () => {
+    await joinAs();
+    setState({ kind: 'error', error: 'room-full' });
+    expect(heading('This call already has two people.')).toHaveFocus();
+  });
+
+  it('state updates within the call do not steal focus', async () => {
+    await joinAs();
+    setState({ kind: 'waiting' });
+    const mic = btn('Mute microphone');
+    mic.focus();
+    setState({ kind: 'connecting-peer', peer: { id: 'p', name: 'Bob' } });
+    setState({ kind: 'connected', peer: { id: 'p', name: 'Bob' } });
+    expect(mic).toHaveFocus();
+  });
+});
+
 /** Unmount everything rendered (simulates leaving the page). */
 function cleanupRoom() {
   cleanup();

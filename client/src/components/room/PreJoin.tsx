@@ -2,6 +2,7 @@ import type { FormEvent } from 'react';
 import { NAME_MAX, normalizeName, type MediaState } from '@clearconnect/shared';
 import type { MediaErrorKind } from '../../call/media';
 import { roomUrl } from '../../lib/roomInput';
+import { useFocusOnMount } from '../../hooks/useFocusOnMount';
 import { ShareLink } from '../ShareLink';
 import { Video } from '../Video';
 import { MediaToggles } from './MediaToggles';
@@ -24,6 +25,8 @@ interface PreJoinProps {
   onEnableMedia: (opts?: { video?: boolean }) => void;
   onToggle: (kind: 'audio' | 'video') => void;
   onJoin: () => void;
+  /** Focus the heading on mount (when returning here, not on first page load). */
+  focusHeading?: boolean;
 }
 
 const primary =
@@ -46,6 +49,7 @@ function problemText(p: MediaProblem): string {
 export function PreJoin(props: PreJoinProps) {
   const { stream, media, problem, busy, name } = props;
   const canJoin = !!stream && normalizeName(name) !== null;
+  const headingRef = useFocusOnMount<HTMLHeadingElement>(props.focusHeading ?? false);
 
   function submit(e: FormEvent) {
     e.preventDefault();
@@ -54,7 +58,9 @@ export function PreJoin(props: PreJoinProps) {
 
   return (
     <main className="mx-auto flex min-h-dvh w-full max-w-md flex-col gap-5 p-6">
-      <h1 className="text-2xl font-semibold">Ready to join?</h1>
+      <h1 ref={headingRef} tabIndex={-1} className="text-2xl font-semibold outline-none">
+        Ready to join?
+      </h1>
       <p className="text-slate-300">ClearConnect needs your camera and microphone for the call.</p>
 
       {stream ? (
