@@ -1,0 +1,12 @@
+{
+  "name": "@clearconnect/shared",
+  "private": true,
+  "version": "2.0.0",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  }
+}
