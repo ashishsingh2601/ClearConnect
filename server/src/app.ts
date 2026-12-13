@@ -55,7 +55,7 @@ export function createApp(cfg: Config): {
       }
       void socket.join(res.roomId);
       if (res.evicted) {
-        io.to(res.roomId).emit('peer:left', { id: res.evicted });
+        socket.to(res.roomId).emit('peer:left', { id: res.evicted });
         io.in(res.evicted).disconnectSockets(true);
       }
       socket.to(res.roomId).emit('peer:joined', { id: socket.id, name: res.name });

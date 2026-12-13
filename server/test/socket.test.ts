@@ -111,6 +111,36 @@ describe('signaling server', () => {
     await bad;
   });
 
+  it('drops a signal addressed to a room id', async () => {
+    const [a, b] = [await connect(), await connect()];
+    await join(a, R1, 'Ann', S(1));
+    await join(b, R1, 'Bob', S(2));
+    const none = nothing(b, 'signal');
+    a.emit('signal', { to: R1, data: DESC });
+    await none;
+  });
+
+  it('survives non-object signal payloads', async () => {
+    const [a, b] = [await connect(), await connect()];
+    await join(a, R1, 'Ann', S(1));
+    await join(b, R1, 'Bob', S(2));
+    const none = nothing(b, 'signal');
+    for (const bad of [null, 'str', { to: 5 }]) (a as Socket).emit('signal', bad);
+    await none;
+    const got = next(b, 'signal');
+    a.emit('signal', { to: b.id!, data: DESC });
+    expect(await got).toEqual({ from: a.id, data: DESC });
+  });
+
+  it('moving to another room sends peer:left to the old room', async () => {
+    const [a, b] = [await connect(), await connect()];
+    await join(a, R1, 'Ann', S(1));
+    await join(b, R1, 'Bob', S(2));
+    const left = next(b, 'peer:left');
+    expect((await join(a, R2, 'Ann', S(1))).ok).toBe(true);
+    expect(await left).toEqual({ id: a.id });
+  });
+
   it('disconnect sends peer:left to the room only', async () => {
     const [a, b, c] = [await connect(), await connect(), await connect()];
     await join(a, R1, 'Ann', S(1));
@@ -144,11 +174,14 @@ describe('signaling server', () => {
     a.on('peer:joined', (p) => events.push(`joined:${p.id}`));
     const disconnected = new Promise<void>((r) => old.on('disconnect', () => r()));
     const fresh = await connect();
+    const freshLeft: string[] = [];
+    fresh.on('peer:left', (p) => freshLeft.push(p.id));
     const ack = await join(fresh, R1, 'Bob', S(2));
     expect(ack.ok).toBe(true);
     await disconnected;
     await new Promise((r) => setTimeout(r, 50));
     expect(events).toEqual([`left:${oldId}`, `joined:${fresh.id}`]);
+    expect(freshLeft).toEqual([]);
   });
 
   it('broadcasts media:state as peer:media', async () => {
