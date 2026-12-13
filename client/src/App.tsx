@@ -1,9 +1,6 @@
 import { createBrowserRouter, Link, RouterProvider } from 'react-router';
 import { Home } from './pages/Home';
-
-function Room() {
-  return <p>Room</p>;
-}
+import { Room } from './pages/Room';
 
 function NotFound() {
   return (

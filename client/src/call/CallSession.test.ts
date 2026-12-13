@@ -463,6 +463,19 @@ describe('connection lifecycle', () => {
     expect(pcs()).toHaveLength(2);
   });
 
+  it('debugDropSocket → disconnect + connect; re-joins on reconnect', async () => {
+    const t = await inCall();
+    t.session.debugDropSocket();
+    expect(t.socket.disconnectCalls).toBe(1);
+    expect(t.socket.connectCalls).toBe(2);
+    expect(t.session.state).toEqual({ kind: 'reconnecting', peer: BOB });
+    t.socket.fireConnect();
+    expect(t.socket.emitted('room:join')).toHaveLength(2);
+    t.session.hangUp();
+    t.session.debugDropSocket(); // no-op once ended
+    expect(t.socket.connectCalls).toBe(2);
+  });
+
   it('reconnect ack with no peers → waiting {lastLeft}', async () => {
     const t = await inCall();
     t.socket.fireDisconnect();

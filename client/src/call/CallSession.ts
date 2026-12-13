@@ -190,6 +190,13 @@ export class CallSession {
     this.setState({ kind: 'ended' });
   }
 
+  /** Test hook (dev only via window.__ccDebug): simulate a network drop; reconnect re-joins. */
+  debugDropSocket(): void {
+    if (this.inert || this._state.kind === 'error' || !this.socket) return;
+    this.socket.disconnect();
+    this.socket.connect();
+  }
+
   // ---------------------------------------------------------------- socket
 
   private beginConnect(): void {
