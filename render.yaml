@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: clearconnect-signaling
+    runtime: node
+    plan: free
+    branch: master
+    autoDeployTrigger: commit
+    buildCommand: npm ci --include=dev && npm run build -w server
+    startCommand: node server/dist/index.js
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_VERSION
+        value: '24'
+      - key: ALLOWED_ORIGINS
+        value: https://clearconnect.netlify.app
+      - key: TURN_URLS
+        sync: false
+      - key: TURN_USERNAME
+        sync: false
+      - key: TURN_CREDENTIAL
+        sync: false
