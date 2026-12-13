@@ -29,4 +29,6 @@ export interface ServerToClientEvents {
   'peer:left': (p: { id: string }) => void;
   signal: (msg: { from: string; data: SignalData }) => void;
   'peer:media': (m: { id: string } & MediaState) => void;
+  /** Sent to a socket right before the server disconnects it because its sessionId rejoined. */
+  'session:replaced': () => void;
 }

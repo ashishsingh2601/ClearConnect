@@ -26,6 +26,17 @@ describe('normalizeName', () => {
     expect(normalizeName('\u200B\u200B')).toBeNull();
     expect(normalizeName('a\u202Eb')).toBe('ab');
   });
+  it('strips every invisible range at both ends, and keeps the neighbours', () => {
+    const stripped = [0x200b, 0x200f, 0x202a, 0x202e, 0x2060, 0x2064, 0x2066, 0x2069, 0xfeff];
+    for (const cp of stripped) {
+      expect(normalizeName(`a${String.fromCodePoint(cp)}b`)).toBe('ab');
+    }
+    // U+2065 (unassigned, between the ranges) and U+2070 (superscript zero) are kept.
+    for (const cp of [0x2065, 0x2070]) {
+      const c = String.fromCodePoint(cp);
+      expect(normalizeName(`a${c}b`)).toBe(`a${c}b`);
+    }
+  });
   it('rejects absurdly long raw input', () => {
     expect(normalizeName('x'.repeat(401))).toBeNull();
   });

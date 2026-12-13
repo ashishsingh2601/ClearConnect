@@ -14,7 +14,8 @@ export function normalizeName(raw: unknown): string | null {
   const cleaned = raw
     .replace(/[\t\n\r\v\f]/g, ' ')
     .replace(/[\u0000-\u001F\u007F-\u009F]/g, '')
-    .replace(/[​-‏‪-‮⁠-⁤⁦-⁩﻿]/g, '')
+    // Zero-width, bidi embedding/override/isolate, invisible operators, BOM.
+    .replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/g, '')
     .replace(/\s+/g, ' ')
     .trim();
   if (cleaned.length === 0) return null;

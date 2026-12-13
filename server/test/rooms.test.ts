@@ -8,10 +8,23 @@ const S2 = 'session-bbbbbbbbbb2';
 const S3 = 'session-cccccccccc3';
 const req = (roomId: string, name: string, sessionId: string) => ({ roomId, name, sessionId });
 
+/** Who a newcomer would see in `roomId` ('full' if refused); the probe leaves again. */
+function probe(m: RoomManager, roomId: string): string[] | 'full' {
+  const r = m.join('probe', req(roomId, 'Probe', 'session-probe-000000'));
+  if (!r.ok) return 'full';
+  m.leave('probe');
+  return r.peers.map((p) => p.id);
+}
+
 describe('RoomManager', () => {
   it('admits two members and rejects a third', () => {
     const m = new RoomManager();
-    expect(m.join('s1', req(A, 'Ann', S1))).toEqual({ ok: true, roomId: A, name: 'Ann', peers: [] });
+    expect(m.join('s1', req(A, 'Ann', S1))).toEqual({
+      ok: true,
+      roomId: A,
+      name: 'Ann',
+      peers: [],
+    });
     expect(m.join('s2', req(A, 'Bob', S2))).toEqual({
       ok: true,
       roomId: A,
@@ -19,7 +32,7 @@ describe('RoomManager', () => {
       peers: [{ id: 's1', name: 'Ann' }],
     });
     expect(m.join('s3', req(A, 'Cy', S3))).toEqual({ ok: false, error: 'room-full' });
-    expect(m.size(A)).toBe(2);
+    expect(probe(m, A)).toBe('full');
     expect(m.roomOf('s3')).toBeUndefined();
   });
 
@@ -42,7 +55,7 @@ describe('RoomManager', () => {
       peers: [{ id: 's2', name: 'Bob' }],
       evicted: 's1',
     });
-    expect(m.size(A)).toBe(2);
+    expect(probe(m, A)).toBe('full');
     expect(m.roomOf('s1')).toBeUndefined();
     expect(m.roomOf('s9')).toBe(A);
   });
@@ -54,7 +67,7 @@ describe('RoomManager', () => {
     expect(m.join('s1', req(A, 'Ann', 'short'))).toEqual({ ok: false, error: 'invalid-session' });
     expect(m.join('s1', null)).toEqual({ ok: false, error: 'invalid-room' });
     expect(m.join('s1', 'x')).toEqual({ ok: false, error: 'invalid-room' });
-    expect(m.size(A)).toBe(0);
+    expect(probe(m, A)).toEqual([]);
     expect(m.roomOf('s1')).toBeUndefined();
   });
 
@@ -69,8 +82,8 @@ describe('RoomManager', () => {
     m.join('s1', req(A, 'Ann', S1));
     const r = m.join('s1', req(B, 'Ann', S1));
     expect(r).toEqual({ ok: true, roomId: B, name: 'Ann', peers: [], leftRoom: A });
-    expect(m.size(A)).toBe(0);
-    expect(m.size(B)).toBe(1);
+    expect(probe(m, A)).toEqual([]);
+    expect(probe(m, B)).toEqual(['s1']);
     expect(m.roomOf('s1')).toBe(B);
   });
 
@@ -102,7 +115,7 @@ describe('RoomManager', () => {
     m.join('s1', req(A, 'Ann', S1));
     expect(m.leave('s1')).toEqual({ roomId: A });
     expect(m.leave('s1')).toBeNull();
-    expect(m.size(A)).toBe(0);
+    expect(probe(m, A)).toEqual([]);
     expect(m.roomOf('s1')).toBeUndefined();
   });
 
@@ -113,7 +126,7 @@ describe('RoomManager', () => {
     const r = m.join('s3', req(A, 'Ann', S1));
     expect(r).toMatchObject({ ok: true, evicted: 's1' });
     expect(m.leave('s1')).toBeNull();
-    expect(m.size(A)).toBe(2);
+    expect(probe(m, A)).toBe('full');
     expect(m.roomOf('s3')).toBe(A);
   });
 });

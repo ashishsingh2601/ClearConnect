@@ -23,6 +23,7 @@ export function createApp(cfg: Config): {
     res.json({ ok: true });
   });
   app.get('/api/ice', (_req, res) => {
+    res.set('Cache-Control', 'no-store');
     res.json({ iceServers: cfg.iceServers });
   });
 
@@ -30,6 +31,9 @@ export function createApp(cfg: Config): {
   const io = new Server<ClientToServerEvents, ServerToClientEvents>(httpServer, {
     cors: { origin: cfg.allowedOrigins },
     maxHttpBufferSize: 65536,
+    // A vanished peer (phone died, network gone) is noticed within ~15 s, so "<name> left" shows.
+    pingInterval: 10000,
+    pingTimeout: 5000,
   });
   const rooms = new RoomManager();
 
@@ -56,6 +60,9 @@ export function createApp(cfg: Config): {
       void socket.join(res.roomId);
       if (res.evicted) {
         socket.to(res.roomId).emit('peer:left', { id: res.evicted });
+        // Terminal for the evicted socket: the client shows "open in another tab" instead of
+        // reconnecting (which would evict this socket in turn, forever).
+        io.to(res.evicted).emit('session:replaced');
         io.in(res.evicted).disconnectSockets(true);
       }
       socket.to(res.roomId).emit('peer:joined', { id: socket.id, name: res.name });

@@ -1,11 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AddressInfo } from 'node:net';
 import { io as ioc, type Socket } from 'socket.io-client';
-import type {
-  ClientToServerEvents,
-  JoinAck,
-  ServerToClientEvents,
-} from '@clearconnect/shared';
+import type { ClientToServerEvents, JoinAck, ServerToClientEvents } from '@clearconnect/shared';
 import { createApp } from '../src/app';
 import { loadConfig } from '../src/config';
 
@@ -172,7 +168,14 @@ describe('signaling server', () => {
     const events: string[] = [];
     a.on('peer:left', (p) => events.push(`left:${p.id}`));
     a.on('peer:joined', (p) => events.push(`joined:${p.id}`));
-    const disconnected = new Promise<void>((r) => old.on('disconnect', () => r()));
+    const oldEvents: string[] = [];
+    old.on('session:replaced', () => oldEvents.push('session:replaced'));
+    const disconnected = new Promise<void>((r) =>
+      old.on('disconnect', (reason) => {
+        oldEvents.push(`disconnect:${reason}`);
+        r();
+      }),
+    );
     const fresh = await connect();
     const freshLeft: string[] = [];
     fresh.on('peer:left', (p) => freshLeft.push(p.id));
@@ -182,6 +185,7 @@ describe('signaling server', () => {
     await new Promise((r) => setTimeout(r, 50));
     expect(events).toEqual([`left:${oldId}`, `joined:${fresh.id}`]);
     expect(freshLeft).toEqual([]);
+    expect(oldEvents).toEqual(['session:replaced', 'disconnect:io server disconnect']);
   });
 
   it('broadcasts media:state as peer:media', async () => {
@@ -194,6 +198,14 @@ describe('signaling server', () => {
   });
 });
 
+describe('heartbeat', () => {
+  it('detects a dead peer within ~15 s (pingInterval 10 s + pingTimeout 5 s)', () => {
+    const opts = (app.io.engine as unknown as { opts: Record<string, unknown> }).opts;
+    expect(opts.pingInterval).toBe(10000);
+    expect(opts.pingTimeout).toBe(5000);
+  });
+});
+
 describe('http', () => {
   it('GET /healthz', async () => {
     const res = await fetch(`${url}/healthz`);
@@ -203,6 +215,7 @@ describe('http', () => {
 
   it('GET /api/ice', async () => {
     const res = await fetch(`${url}/api/ice`);
+    expect(res.headers.get('cache-control')).toBe('no-store');
     expect(await res.json()).toEqual({
       iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
     });

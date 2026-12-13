@@ -85,10 +85,6 @@ export class RoomManager {
     return room !== undefined && this.memberOf.get(to) === room;
   }
 
-  size(roomId: string): number {
-    return this.rooms.get(roomId)?.size ?? 0;
-  }
-
   private remove(socketId: string): { roomId: string } | null {
     const roomId = this.memberOf.get(socketId);
     if (roomId === undefined) return null;
