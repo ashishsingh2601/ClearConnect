@@ -105,4 +105,15 @@ describe('RoomManager', () => {
     expect(m.size(A)).toBe(0);
     expect(m.roomOf('s1')).toBeUndefined();
   });
+
+  it('after eviction the evicted id cannot leave and the replacement stays', () => {
+    const m = new RoomManager();
+    m.join('s1', req(A, 'Ann', S1));
+    m.join('s2', req(A, 'Bob', 'session-bbbbbbbbbb2'));
+    const r = m.join('s3', req(A, 'Ann', S1));
+    expect(r).toMatchObject({ ok: true, evicted: 's1' });
+    expect(m.leave('s1')).toBeNull();
+    expect(m.size(A)).toBe(2);
+    expect(m.roomOf('s3')).toBe(A);
+  });
 });
