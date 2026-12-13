@@ -69,10 +69,10 @@ Never commit real values. Local values go in the git-ignored `server/.env` and `
 
 Render is intentionally not set up yet. Nothing below has been done for you.
 
-1. Render: New > Blueprint > select this repo. It reads `render.yaml`. Note the service URL. Confirm auto-deploy is on for the service in the dashboard.
+1. Render: New > Blueprint > select this repo. It reads `render.yaml`. Note the service URL (copy it without a trailing slash; you need it in step 3). Render prompts for the `TURN_*` values during this initial creation only; you can fill them in or leave them empty (see step 4). Confirm auto-deploy is on for the service in the dashboard.
 2. Netlify: Site configuration > Build & deploy. Clear "Base directory" (leave it empty) and clear any custom build command and publish directory, so `netlify.toml` is used.
-3. Netlify: Environment variables. Set `VITE_SIGNALING_URL=<Render URL>`.
-4. Optional: add `TURN_URLS`, `TURN_USERNAME` and `TURN_CREDENTIAL` in the Render dashboard (they are declared in `render.yaml` with `sync: false`, so Render prompts for them).
+3. Netlify: Environment variables. Set `VITE_SIGNALING_URL=<Render URL>` (no trailing slash). The Netlify build intentionally fails if this variable is missing, so a push before this step is done will show a failed deploy by design, not a broken one.
+4. Optional: TURN. At step 1 you can fill in the `TURN_URLS`, `TURN_USERNAME` and `TURN_CREDENTIAL` prompts. Otherwise add them later in the Render dashboard (service > Environment), because Render only prompts for `sync: false` variables when the Blueprint is first created.
 5. Push `rewrite/v2` and open a PR, or merge to `master`. Both services deploy.
 
 Note: the Render free plan sleeps when idle, so the first request after a pause can take about a minute.
