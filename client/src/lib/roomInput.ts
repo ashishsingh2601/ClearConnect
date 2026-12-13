@@ -1,21 +1,14 @@
 import { isValidRoomId } from '@clearconnect/shared';
 
-function extractCandidate(text: string): string {
-  let url: URL;
-  try {
-    url = new URL(text);
-  } catch {
-    return text;
-  }
-  const segments = url.pathname.split('/').filter(Boolean);
-  const i = segments.indexOf('r');
-  if (i !== 0 || segments.length !== 2) return '';
-  return segments[1] ?? '';
-}
+const ID_PATTERN = '[a-hjkmnp-z2-9]{3}-[a-hjkmnp-z2-9]{4}-[a-hjkmnp-z2-9]{3}';
+const LINK_RE = new RegExp(`/r/(${ID_PATTERN})(?=$|[/?#\\s])`);
 
 export function parseRoomInput(raw: string): string | null {
-  const candidate = extractCandidate(raw.trim().toLowerCase());
-  return isValidRoomId(candidate) ? candidate : null;
+  const text = raw.trim().toLowerCase();
+  if (isValidRoomId(text)) return text;
+  const match = LINK_RE.exec(text);
+  const id = match?.[1];
+  return id && isValidRoomId(id) ? id : null;
 }
 
 export function roomUrl(roomId: string): string {

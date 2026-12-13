@@ -41,15 +41,19 @@ export function Home() {
         <input
           id="join-input"
           value={value}
-          onChange={(e) => setValue(e.target.value)}
+          onChange={(e) => {
+            setValue(e.target.value);
+            setError(false);
+          }}
           autoComplete="off"
           autoCapitalize="none"
           spellCheck={false}
           aria-invalid={error}
+          aria-describedby={error ? 'join-error' : undefined}
           className="min-h-12 rounded-lg border border-slate-600 bg-slate-900 px-3 text-base text-white"
         />
         {error && (
-          <p role="alert" className="text-sm text-red-400">
+          <p id="join-error" role="alert" className="text-sm text-red-400">
             That doesn't look like a ClearConnect link.
           </p>
         )}

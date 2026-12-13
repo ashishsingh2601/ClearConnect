@@ -1,3 +1,5 @@
+import { isValidSessionId } from '@clearconnect/shared';
+
 const SESSION_KEY = 'cc:session';
 const NAME_KEY = 'cc:name';
 const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-';
@@ -19,7 +21,7 @@ export function getSessionId(): string {
   } catch {
     // storage unavailable
   }
-  if (!id || !/^[A-Za-z0-9_-]{16,64}$/.test(id)) {
+  if (!isValidSessionId(id)) {
     id = generateSessionId();
     try {
       sessionStorage.setItem(SESSION_KEY, id);

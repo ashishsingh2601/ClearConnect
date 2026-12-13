@@ -42,6 +42,17 @@ describe('Home', () => {
     expect(screen.getByRole('alert')).toHaveTextContent("That doesn't look like a ClearConnect link.");
   });
 
+  it('clears the alert when the input changes', async () => {
+    const user = setup();
+    const input = screen.getByLabelText('Join with a code or link');
+    await user.type(input, 'nope');
+    await user.click(screen.getByRole('button', { name: 'Join' }));
+    expect(input).toHaveAttribute('aria-describedby', 'join-error');
+    await user.type(input, 'x');
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(input).not.toHaveAttribute('aria-describedby');
+  });
+
   it.each([
     'https://clearconnect.netlify.app/r/abc-defg-hjk/',
     '  https://x.example/r/ABC-DEFG-HJK?x=1#y ',
