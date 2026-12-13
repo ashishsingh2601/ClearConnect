@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { generateRoomId, isValidRoomId, ROOM_ID_RE } from './roomId';
 
 describe('generateRoomId', () => {
@@ -12,11 +12,30 @@ describe('generateRoomId', () => {
   });
 });
 
+describe('rejection sampling', () => {
+  it('skips bytes >= 248', () => {
+    const c = (
+      globalThis as unknown as { crypto: { getRandomValues: (a: Uint8Array) => Uint8Array } }
+    ).crypto;
+    let calls = 0;
+    const spy = vi.spyOn(c, 'getRandomValues').mockImplementation((a: Uint8Array) => {
+      a.fill(calls++ === 0 ? 255 : 0);
+      return a;
+    });
+    expect(generateRoomId()).toBe('aaa-aaaa-aaa');
+    expect(calls).toBe(2);
+    spy.mockRestore();
+  });
+});
+
 describe('isValidRoomId', () => {
   it('accepts valid IDs', () => {
     expect(isValidRoomId('abc-defg-hjk')).toBe(true);
   });
-  it.each(['ABC-DEFG-HJK', 'abc-defg-hj', 'abc-def0-hjk', '', null, 42])('rejects %j', (v) => {
-    expect(isValidRoomId(v)).toBe(false);
-  });
+  it.each(['ABC-DEFG-HJK', 'abc-defg-hj', 'abc-def0-hjk', 'abc-defg-hjk\n', '', null, 42])(
+    'rejects %j',
+    (v) => {
+      expect(isValidRoomId(v)).toBe(false);
+    },
+  );
 });

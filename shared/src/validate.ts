@@ -5,11 +5,16 @@ const SESSION_RE = /^[A-Za-z0-9_-]{16,64}$/;
 const DESC_TYPES = ['offer', 'answer', 'pranswer', 'rollback'];
 const SDP_MAX = 32768;
 const CANDIDATE_MAX = 2048;
+const FIELD_MAX = 256;
+
+const RAW_NAME_MAX = 400;
 
 export function normalizeName(raw: unknown): string | null {
-  if (typeof raw !== 'string') return null;
+  if (typeof raw !== 'string' || raw.length > RAW_NAME_MAX) return null;
   const cleaned = raw
-    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g, '')
+    .replace(/[\t\n\r\v\f]/g, ' ')
+    .replace(/[\u0000-\u001F\u007F-\u009F]/g, '')
+    .replace(/[​-‏‪-‮⁠-⁤⁦-⁩﻿]/g, '')
     .replace(/\s+/g, ' ')
     .trim();
   if (cleaned.length === 0) return null;
@@ -43,11 +48,17 @@ export function parseSignalData(x: unknown): SignalData | null {
     if (!isObject(c) || typeof c.candidate !== 'string' || c.candidate.length > CANDIDATE_MAX)
       return null;
     const out: IceCandidate = { candidate: c.candidate };
-    if (typeof c.sdpMid === 'string' || c.sdpMid === null) out.sdpMid = c.sdpMid;
-    if (typeof c.sdpMLineIndex === 'number' || c.sdpMLineIndex === null)
-      out.sdpMLineIndex = c.sdpMLineIndex;
-    if (typeof c.usernameFragment === 'string' || c.usernameFragment === null) {
-      out.usernameFragment = c.usernameFragment;
+    for (const k of ['sdpMid', 'usernameFragment'] as const) {
+      const v = c[k];
+      if (v === undefined) continue;
+      if (v !== null && (typeof v !== 'string' || v.length > FIELD_MAX)) return null;
+      out[k] = v;
+    }
+    const idx = c.sdpMLineIndex;
+    if (idx !== undefined) {
+      if (idx !== null && (typeof idx !== 'number' || !Number.isInteger(idx) || idx < 0))
+        return null;
+      out.sdpMLineIndex = idx;
     }
     return { candidate: out };
   }

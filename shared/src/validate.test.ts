@@ -18,6 +18,17 @@ describe('normalizeName', () => {
     expect(normalizeName('😀'.repeat(40))).toBe('😀'.repeat(40));
     expect(normalizeName('😀'.repeat(41))).toBeNull();
   });
+  it('turns whitespace controls into spaces', () => {
+    expect(normalizeName('a\tb')).toBe('a b');
+    expect(normalizeName('a\nb')).toBe('a b');
+  });
+  it('strips zero-width and bidi chars', () => {
+    expect(normalizeName('\u200B\u200B')).toBeNull();
+    expect(normalizeName('a\u202Eb')).toBe('ab');
+  });
+  it('rejects absurdly long raw input', () => {
+    expect(normalizeName('x'.repeat(401))).toBeNull();
+  });
   it('does not strip markup', () => {
     expect(normalizeName('<script>')).toBe('<script>');
   });
@@ -61,6 +72,16 @@ describe('parseSignalData', () => {
     ).toEqual({
       candidate: { candidate: 'cand', sdpMid: '0', sdpMLineIndex: 0 },
     });
+  });
+  it('rejects bad candidate fields', () => {
+    const c = (extra: object) => parseSignalData({ candidate: { candidate: 'x', ...extra } });
+    expect(c({ sdpMid: 'm'.repeat(257) })).toBeNull();
+    expect(c({ usernameFragment: 'u'.repeat(257) })).toBeNull();
+    expect(c({ sdpMid: 5 })).toBeNull();
+    expect(c({ sdpMLineIndex: -1 })).toBeNull();
+    expect(c({ sdpMLineIndex: 1.5 })).toBeNull();
+    expect(c({ sdpMLineIndex: '0' })).toBeNull();
+    expect(c({ sdpMid: null, sdpMLineIndex: null })).not.toBeNull();
   });
   it('rejects junk', () => {
     expect(parseSignalData({})).toBeNull();
