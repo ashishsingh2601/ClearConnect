@@ -85,6 +85,9 @@ After this, every push to `master` redeploys both. Pushing another branch or ope
 
 Note: the Render free plan sleeps when idle, so the first request after a pause can take about a minute. The client pings `/healthz` once when Home or a room page loads to start waking it early, shows "Waking up the server…" after 3 s and gives up with "Can't reach the ClearConnect server." after 90 s.
 
-## Phases
+## Roadmap
 
-See `docs/superpowers/specs/2026-12-13-clearconnect-v2-design.md` for the phased plan and design.
+- **Now:** 1:1 calls via room links, copy/share invite, mic/camera controls, clear error states, reconnect after network drops.
+- **Next:** responsive redesign of every screen for phones and desktop.
+- **Then:** installable PWA (offline shell, install prompt, keep screen awake) and a "<name> joined the call" notification.
+- **Later:** reliability work: short-lived TURN credentials, rate limiting, smoother reconnects.

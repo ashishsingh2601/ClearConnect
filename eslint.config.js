@@ -8,6 +8,7 @@ export default tseslint.config(
       '**/dist',
       '**/node_modules',
       '.superpowers',
+      'docs/planning',
       '.worktrees',
       'docs',
       'playwright-report',
