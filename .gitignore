@@ -5,7 +5,3 @@ playwright-report
 test-results
 .DS_Store
 !.env.example
-
-# Local planning notes (not part of the product)
-docs/planning/
-.superpowers/
