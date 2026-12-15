@@ -13,9 +13,9 @@ vi.mock('virtual:pwa-register/react', () => ({
   useRegisterSW: (options?: { onNeedReload?: () => void }) => {
     sw.options ??= options;
     return {
-    needRefresh: [sw.needRefresh, vi.fn()],
-    offlineReady: [false, vi.fn()],
-    updateServiceWorker: sw.updateServiceWorker,
+      needRefresh: [sw.needRefresh, vi.fn()],
+      offlineReady: [false, vi.fn()],
+      updateServiceWorker: sw.updateServiceWorker,
     };
   },
 }));
