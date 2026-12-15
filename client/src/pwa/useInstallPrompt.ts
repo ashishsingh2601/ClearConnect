@@ -77,8 +77,12 @@ export function useInstallPrompt(): {
     if (!deferred) return;
     const e = deferred;
     setDeferred(null); // a prompt can only be shown once, whatever the outcome
-    await e.prompt();
-    await e.userChoice;
+    try {
+      await e.prompt();
+      await e.userChoice;
+    } catch {
+      // the browser refused or the prompt went stale: nothing to do, the button is already gone
+    }
   }
 
   function dismissIosHint() {

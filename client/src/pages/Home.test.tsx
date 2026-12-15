@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { ROOM_ID_RE } from '@clearconnect/shared';
@@ -143,6 +143,19 @@ describe('Home: offline', () => {
     expect(screen.getByRole('heading', { name: 'ClearConnect' })).toBeInTheDocument();
   });
 
+  it('submitting the Join form while offline does not navigate', () => {
+    setOnline(false);
+    setup();
+    fireEvent.change(screen.getByLabelText('Join with a code or link'), {
+      target: { value: 'abc-defg-hjk' },
+    });
+    const form = screen.getByRole('button', { name: 'Join' }).closest('form');
+    if (!form) throw new Error('no form');
+    fireEvent.submit(form);
+    expect(screen.queryByTestId('path')).toBeNull();
+    expect(screen.getByRole('heading', { name: 'ClearConnect' })).toBeInTheDocument();
+  });
+
   it('going offline while on Home shows the banner', () => {
     setOnline(true);
     setup();
@@ -159,14 +172,21 @@ describe('Home: install', () => {
     expect(screen.queryByRole('button', { name: 'Install app' })).toBeNull();
   });
 
-  it('beforeinstallprompt → Install app; click calls prompt(); appinstalled → hidden', async () => {
+  it('beforeinstallprompt → Install app; click calls prompt() and hides it', async () => {
     const user = setup();
     const event = fireBeforeInstallPrompt();
-    const install = screen.getByRole('button', { name: 'Install app' });
-    await user.click(install);
+    await user.click(screen.getByRole('button', { name: 'Install app' }));
     expect(event.prompt).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('button', { name: 'Install app' })).toBeNull();
+  });
+
+  it('appinstalled (e.g. installed from the browser menu) hides the button without a click', () => {
+    setup();
+    const event = fireBeforeInstallPrompt();
+    expect(screen.getByRole('button', { name: 'Install app' })).toBeInTheDocument();
     act(() => void window.dispatchEvent(new Event('appinstalled')));
     expect(screen.queryByRole('button', { name: 'Install app' })).toBeNull();
+    expect(event.prompt).not.toHaveBeenCalled();
   });
 
   it('a dismissed prompt hides the button (a prompt can only be used once)', async () => {

@@ -524,6 +524,20 @@ describe('Room: offline', () => {
     expect(screen.getByText('Ready to join?')).toBeInTheDocument();
   });
 
+  it('submitting the pre-join form while offline creates no CallSession', async () => {
+    setOnline(false);
+    renderRoom();
+    await turnOn();
+    typeName('Ann');
+    const form = btn('Join').closest('form');
+    if (!form) throw new Error('no form');
+    await act(async () => {
+      fireEvent.submit(form);
+    });
+    expect(h.FakeSession.instances).toHaveLength(0);
+    expect(screen.getByText('Ready to join?')).toBeInTheDocument();
+  });
+
   it('coming back online before joining clears the banner and enables Join', async () => {
     setOnline(false);
     renderRoom();
