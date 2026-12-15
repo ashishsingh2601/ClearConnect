@@ -1,9 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AddressInfo } from 'node:net';
 import { io as ioc, type Socket } from 'socket.io-client';
-import type { ClientToServerEvents, JoinAck, ServerToClientEvents } from '@clearconnect/shared';
+import type {
+  ClientToServerEvents,
+  JoinAck,
+  PushSubscriptionData,
+  ServerToClientEvents,
+} from '@clearconnect/shared';
 import { createApp } from '../src/app';
-import { loadConfig } from '../src/config';
+import { loadConfig, type Config } from '../src/config';
+import type { PushSender } from '../src/push';
 
 type Client = Socket<ServerToClientEvents, ClientToServerEvents>;
 
@@ -16,18 +22,24 @@ let app: ReturnType<typeof createApp>;
 let url: string;
 let clients: Client[] = [];
 
-beforeEach(async () => {
-  app = createApp(loadConfig({}));
+async function start(cfg: Config, deps?: Parameters<typeof createApp>[1]) {
+  app = createApp(cfg, deps);
   await new Promise<void>((r) => app.httpServer.listen(0, r));
   url = `http://localhost:${(app.httpServer.address() as AddressInfo).port}`;
-});
+}
 
-afterEach(async () => {
+async function stop() {
   for (const c of clients) c.disconnect();
   clients = [];
   await app.io.close();
   if (app.httpServer.listening) await new Promise((r) => app.httpServer.close(r));
+}
+
+beforeEach(async () => {
+  await start(loadConfig({}));
 });
+
+afterEach(stop);
 
 async function connect(): Promise<Client> {
   const c: Client = ioc(url, { transports: ['websocket'], forceNew: true });
@@ -226,5 +238,199 @@ describe('http', () => {
     expect(res.headers.get('access-control-allow-origin')).toBeNull();
     const ok = await fetch(`${url}/healthz`, { headers: { Origin: 'http://localhost:5173' } });
     expect(ok.headers.get('access-control-allow-origin')).toBe('http://localhost:5173');
+  });
+});
+
+const PUSH = {
+  publicKey: 'test-public-key',
+  privateKey: 'test-private-key',
+  subject: 'mailto:a@b.c',
+};
+const sub = (id: string): PushSubscriptionData => ({
+  endpoint: `https://fcm.googleapis.com/fcm/send/${id}`,
+  keys: { p256dh: `p256dh-${id}`, auth: `auth-${id}` },
+});
+const settle = () => new Promise((r) => setTimeout(r, 80));
+
+type Call = { sub: PushSubscriptionData; payload: string };
+
+function fakeSender(result: () => Promise<{ gone: boolean }> = async () => ({ gone: false })) {
+  const calls: Call[] = [];
+  const sender: PushSender = {
+    send(s, payload) {
+      calls.push({ sub: s, payload });
+      return result();
+    },
+  };
+  return { calls, sender };
+}
+
+async function withPush(sender: PushSender, push: Config['push'] = PUSH) {
+  await stop();
+  await start({ ...loadConfig({}), push }, { pushSender: sender });
+}
+
+async function subscribe(sock: Client, s: unknown) {
+  (sock as Socket).emit('push:subscribe', s);
+  await settle();
+}
+
+describe('push', () => {
+  it('pushes "joined" to the waiting member only', async () => {
+    const { calls, sender } = fakeSender();
+    await withPush(sender);
+    const [a, b] = [await connect(), await connect()];
+    await join(a, R1, 'Ann', S(1));
+    await subscribe(a, sub('a'));
+    await subscribe(b, sub('b')); // not in a room yet: ignored
+    expect((await join(b, R1, '  Bob ', S(2))).ok).toBe(true);
+    await settle();
+    expect(calls).toEqual([
+      { sub: sub('a'), payload: JSON.stringify({ type: 'joined', roomId: R1, name: 'Bob' }) },
+    ]);
+    expect(JSON.parse(calls[0]!.payload)).toEqual({ type: 'joined', roomId: R1, name: 'Bob' });
+  });
+
+  it('ignores invalid or non-allowlisted subscriptions without crashing', async () => {
+    const { calls, sender } = fakeSender();
+    await withPush(sender);
+    const [a, b] = [await connect(), await connect()];
+    await join(a, R1, 'Ann', S(1));
+    for (const bad of [
+      null,
+      'str',
+      { endpoint: 'http://fcm.googleapis.com/x', keys: { p256dh: 'p', auth: 'a' } },
+      { endpoint: 'https://evil.com/x', keys: { p256dh: 'p', auth: 'a' } },
+      { endpoint: 'https://10.0.0.1/x', keys: { p256dh: 'p', auth: 'a' } },
+      { endpoint: 'https://fcm.googleapis.com/x' },
+    ]) {
+      await subscribe(a, bad);
+    }
+    expect((await join(b, R1, 'Bob', S(2))).ok).toBe(true);
+    await settle();
+    expect(calls).toEqual([]);
+  });
+
+  it('latest subscription wins', async () => {
+    const { calls, sender } = fakeSender();
+    await withPush(sender);
+    const [a, b] = [await connect(), await connect()];
+    await join(a, R1, 'Ann', S(1));
+    await subscribe(a, sub('a1'));
+    await subscribe(a, sub('a2'));
+    await join(b, R1, 'Bob', S(2));
+    await settle();
+    expect(calls.map((c) => c.sub)).toEqual([sub('a2')]);
+  });
+
+  it('sends nothing to a member who disconnected', async () => {
+    const { calls, sender } = fakeSender();
+    await withPush(sender);
+    const a = await connect();
+    await join(a, R1, 'Ann', S(1));
+    await subscribe(a, sub('a'));
+    a.disconnect();
+    await settle();
+    const b2 = await connect();
+    expect((await join(b2, R1, 'Bob', S(2))).ok).toBe(true);
+    await settle();
+    expect(calls).toEqual([]);
+  });
+
+  it('drops the subscription on room:leave', async () => {
+    const { calls, sender } = fakeSender();
+    await withPush(sender);
+    const [a, b] = [await connect(), await connect()];
+    await join(a, R1, 'Ann', S(1));
+    await subscribe(a, sub('a'));
+    a.emit('room:leave');
+    await settle();
+    await join(a, R1, 'Ann', S(1));
+    await join(b, R1, 'Bob', S(2));
+    await settle();
+    expect(calls).toEqual([]);
+  });
+
+  it('a gone subscription is removed', async () => {
+    const { calls, sender } = fakeSender(async () => ({ gone: true }));
+    await withPush(sender);
+    const [a, b, c] = [await connect(), await connect(), await connect()];
+    await join(a, R1, 'Ann', S(1));
+    await subscribe(a, sub('a'));
+    await join(b, R1, 'Bob', S(2));
+    await settle();
+    expect(calls).toHaveLength(1);
+    b.emit('room:leave');
+    await settle();
+    await join(c, R1, 'Cy', S(3));
+    await settle();
+    expect(calls).toHaveLength(1);
+  });
+
+  it('does not notify on rejoin of a seen session or a resume join', async () => {
+    const { calls, sender } = fakeSender();
+    await withPush(sender);
+    const [a, b, b2, c] = [await connect(), await connect(), await connect(), await connect()];
+    await join(a, R1, 'Ann', S(1));
+    await subscribe(a, sub('a'));
+    await join(b, R1, 'Bob', S(2));
+    await settle();
+    expect(calls).toHaveLength(1);
+    b.disconnect();
+    await settle();
+    await join(b2, R1, 'Bob', S(2));
+    await settle();
+    b2.emit('room:leave');
+    await settle();
+    await new Promise((r) =>
+      c.emit('room:join', { roomId: R1, name: 'Cy', sessionId: S(3), resume: true }, r),
+    );
+    await settle();
+    expect(calls).toHaveLength(1);
+  });
+
+  it('sends nothing when push is disabled', async () => {
+    const { calls, sender } = fakeSender();
+    await withPush(sender, null);
+    const [a, b] = [await connect(), await connect()];
+    await join(a, R1, 'Ann', S(1));
+    await subscribe(a, sub('a'));
+    await join(b, R1, 'Bob', S(2));
+    await settle();
+    expect(calls).toEqual([]);
+  });
+
+  it.each([
+    ['rejects', () => Promise.reject(new Error('boom'))],
+    [
+      'throws',
+      () => {
+        throw new Error('boom');
+      },
+    ],
+  ])('a sender that %s does not break the join or the server', async (_label, fail) => {
+    const { calls, sender } = fakeSender(fail as () => Promise<{ gone: boolean }>);
+    await withPush(sender);
+    const [a, b, c] = [await connect(), await connect(), await connect()];
+    await join(a, R1, 'Ann', S(1));
+    await subscribe(a, sub('a'));
+    expect(await join(b, R1, 'Bob', S(2))).toMatchObject({ ok: true });
+    await settle();
+    expect(calls).toHaveLength(1);
+    expect(await join(c, R2, 'Cy', S(3))).toMatchObject({ ok: true });
+    expect((await fetch(`${url}/healthz`)).status).toBe(200);
+  });
+
+  it('GET /api/push-key when enabled', async () => {
+    await withPush(fakeSender().sender);
+    const res = await fetch(`${url}/api/push-key`);
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    expect(await res.json()).toEqual({ enabled: true, publicKey: PUSH.publicKey });
+  });
+
+  it('GET /api/push-key when disabled', async () => {
+    const res = await fetch(`${url}/api/push-key`);
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    expect(await res.json()).toEqual({ enabled: false });
   });
 });

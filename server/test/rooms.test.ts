@@ -24,12 +24,14 @@ describe('RoomManager', () => {
       roomId: A,
       name: 'Ann',
       peers: [],
+      notify: [],
     });
     expect(m.join('s2', req(A, 'Bob', S2))).toEqual({
       ok: true,
       roomId: A,
       name: 'Bob',
       peers: [{ id: 's1', name: 'Ann' }],
+      notify: ['s1'],
     });
     expect(m.join('s3', req(A, 'Cy', S3))).toEqual({ ok: false, error: 'room-full' });
     expect(probe(m, A)).toBe('full');
@@ -53,6 +55,7 @@ describe('RoomManager', () => {
       roomId: A,
       name: 'Ann',
       peers: [{ id: 's2', name: 'Bob' }],
+      notify: [],
       evicted: 's1',
     });
     expect(probe(m, A)).toBe('full');
@@ -81,7 +84,7 @@ describe('RoomManager', () => {
     const m = new RoomManager();
     m.join('s1', req(A, 'Ann', S1));
     const r = m.join('s1', req(B, 'Ann', S1));
-    expect(r).toEqual({ ok: true, roomId: B, name: 'Ann', peers: [], leftRoom: A });
+    expect(r).toEqual({ ok: true, roomId: B, name: 'Ann', peers: [], notify: [], leftRoom: A });
     expect(probe(m, A)).toEqual([]);
     expect(probe(m, B)).toEqual(['s1']);
     expect(m.roomOf('s1')).toBe(B);
@@ -128,5 +131,76 @@ describe('RoomManager', () => {
     expect(m.leave('s1')).toBeNull();
     expect(probe(m, A)).toBe('full');
     expect(m.roomOf('s3')).toBe(A);
+  });
+});
+
+describe('notify', () => {
+  const notifyOf = (r: ReturnType<RoomManager['join']>) => (r.ok ? r.notify : 'error');
+
+  it('notifies the waiting member only when a new session arrives', () => {
+    const m = new RoomManager();
+    expect(notifyOf(m.join('a', req(A, 'Ann', S1)))).toEqual([]);
+    expect(notifyOf(m.join('b', req(A, 'Bob', S2)))).toEqual(['a']);
+  });
+
+  it('does not notify when a seen session leaves and rejoins', () => {
+    const m = new RoomManager();
+    m.join('a', req(A, 'Ann', S1));
+    m.join('b', req(A, 'Bob', S2));
+    m.leave('b');
+    expect(notifyOf(m.join('b2', req(A, 'Bob', S2)))).toEqual([]);
+  });
+
+  it('does not notify a resume join after a server reset', () => {
+    const m = new RoomManager();
+    expect(notifyOf(m.join('a', { ...req(A, 'Ann', S1), resume: true }))).toEqual([]);
+    expect(notifyOf(m.join('b', { ...req(A, 'Bob', S2), resume: true }))).toEqual([]);
+  });
+
+  it('treats only boolean true as resume', () => {
+    for (const resume of ['true', 1, {}, false, null]) {
+      const m = new RoomManager();
+      m.join('a', req(A, 'Ann', S1));
+      expect(notifyOf(m.join('b', { ...req(A, 'Bob', S2), resume }))).toEqual(['a']);
+    }
+  });
+
+  it('does not notify on duplicate-tab eviction', () => {
+    const m = new RoomManager();
+    m.join('a', req(A, 'Ann', S1));
+    m.join('b', req(A, 'Bob', S2));
+    const r = m.join('a2', req(A, 'Ann', S1));
+    expect(r).toMatchObject({ ok: true, evicted: 'a', notify: [] });
+  });
+
+  it('room-full third joiner gets an error and notifies nobody', () => {
+    const m = new RoomManager();
+    m.join('a', req(A, 'Ann', S1));
+    m.join('b', req(A, 'Bob', S2));
+    expect(m.join('c', req(A, 'Cy', S3))).toEqual({ ok: false, error: 'room-full' });
+  });
+
+  it('forgets seen sessions once the room empties', () => {
+    const m = new RoomManager();
+    m.join('a', req(A, 'Ann', S1));
+    m.join('b', req(A, 'Bob', S2));
+    m.leave('a');
+    m.leave('b');
+    expect(notifyOf(m.join('c', req(A, 'Cy', S3)))).toEqual([]);
+    expect(notifyOf(m.join('d', req(A, 'Bob', S2)))).toEqual(['c']);
+  });
+
+  it('does not notify the joiner itself when it is alone', () => {
+    const m = new RoomManager();
+    m.join('a', req(A, 'Ann', S1));
+    expect(notifyOf(m.join('a', req(A, 'Ann', S1)))).toEqual([]);
+  });
+
+  it('keeps seen sessions per room', () => {
+    const m = new RoomManager();
+    m.join('a', req(A, 'Ann', S1));
+    m.join('b', req(A, 'Bob', S2));
+    m.join('x', req(B, 'Xi', S3));
+    expect(notifyOf(m.join('b2', req(B, 'Bob', 'session-dddddddddd4')))).toEqual(['x']);
   });
 });

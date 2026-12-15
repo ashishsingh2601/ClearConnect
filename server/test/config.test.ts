@@ -9,6 +9,7 @@ describe('loadConfig', () => {
       port: 3001,
       allowedOrigins: ['http://localhost:5173'],
       iceServers: [STUN],
+      push: null,
     });
   });
 
@@ -37,5 +38,33 @@ describe('loadConfig', () => {
 
   it('omits TURN when only some vars are set', () => {
     expect(loadConfig({ TURN_URLS: 'turn:x:3478', TURN_USERNAME: 'u' }).iceServers).toEqual([STUN]);
+  });
+
+  describe('push', () => {
+    const VAPID = {
+      VAPID_PUBLIC_KEY: 'pub-key',
+      VAPID_PRIVATE_KEY: 'priv-key',
+      VAPID_SUBJECT: 'mailto:ops@example.com',
+    };
+
+    it('is enabled when all three VAPID vars are set', () => {
+      expect(loadConfig(VAPID).push).toEqual({
+        publicKey: 'pub-key',
+        privateKey: 'priv-key',
+        subject: 'mailto:ops@example.com',
+      });
+    });
+
+    it('trims the VAPID values', () => {
+      expect(loadConfig({ ...VAPID, VAPID_PUBLIC_KEY: '  pub-key ' }).push?.publicKey).toBe(
+        'pub-key',
+      );
+    });
+
+    it.each(Object.keys(VAPID))('is null when %s is missing or blank', (key) => {
+      expect(loadConfig({ ...VAPID, [key]: undefined }).push).toBeNull();
+      expect(loadConfig({ ...VAPID, [key]: '' }).push).toBeNull();
+      expect(loadConfig({ ...VAPID, [key]: '   ' }).push).toBeNull();
+    });
   });
 });
