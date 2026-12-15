@@ -19,6 +19,8 @@ const h = vi.hoisted(() => {
     hangUp = vi.fn(() => this.emit('state', { kind: 'ended' }));
     debugDropSocket = vi.fn();
     debugOpenDuplicateSession = vi.fn(async () => true);
+    setPushSubscription = vi.fn();
+    replaceLocalStream = vi.fn<(s: MediaStream) => Promise<void>>(async () => {});
     constructor(opts: Record<string, unknown>) {
       this.opts = opts;
       FakeSession.instances.push(this);
@@ -41,8 +43,21 @@ const h = vi.hoisted(() => {
     setTrackEnabled: vi.fn(),
     stopStream: vi.fn(),
     prewarm: vi.fn(),
+    push: {
+      getPushKey: vi.fn(),
+      pushSupported: vi.fn(),
+      subscribe: vi.fn(),
+      notificationPermission: vi.fn(),
+      requestNotificationPermission: vi.fn(),
+      isPushDeclined: vi.fn(),
+    },
+    restoreTitle: vi.fn(),
+    notifyJoinedFallback: vi.fn(),
   };
 });
+
+vi.mock('../push/push', () => h.push);
+vi.mock('../push/joinedFallback', () => ({ notifyJoinedFallback: h.notifyJoinedFallback }));
 
 vi.mock('../lib/prewarm', () => ({ prewarmSignaling: h.prewarm }));
 vi.mock('../call/CallSession', () => ({ CallSession: h.FakeSession }));
@@ -116,6 +131,15 @@ beforeEach(() => {
   h.stopStream.mockReset();
   localStorage.clear();
   vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+  // Push off by default (like a server without VAPID keys).
+  h.push.getPushKey.mockReset().mockResolvedValue(null);
+  h.push.pushSupported.mockReset().mockReturnValue(true);
+  h.push.subscribe.mockReset().mockResolvedValue(null);
+  h.push.notificationPermission.mockReset().mockReturnValue('default');
+  h.push.requestNotificationPermission.mockReset().mockResolvedValue('default');
+  h.push.isPushDeclined.mockReset().mockReturnValue(false);
+  h.restoreTitle.mockReset();
+  h.notifyJoinedFallback.mockReset().mockReturnValue(h.restoreTitle);
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -609,5 +633,300 @@ describe('Room: call activity (holds the update toast)', () => {
     cleanup();
     render(<CallActiveProbe />);
     expect(active()).toBe('false');
+  });
+});
+
+const SUB = {
+  endpoint: 'https://fcm.googleapis.com/fcm/send/abc',
+  keys: { p256dh: 'p', auth: 'a' },
+};
+const NOTIFY = 'Notify me when someone joins';
+const BOB = { id: 'p', name: 'Bob' };
+
+function pushAvailable(permission: NotificationPermission = 'default') {
+  h.push.getPushKey.mockResolvedValue('KEY');
+  h.push.notificationPermission.mockReturnValue(permission);
+  h.push.subscribe.mockResolvedValue(SUB);
+}
+/** Emit a state and let async effects (key fetch, subscribe) settle. */
+const settle = async (s: CallState) => {
+  setState(s);
+  await act(async () => {});
+};
+
+describe('Room: "Notify me when someone joins"', () => {
+  it('waiting + push available → button next to the share link; not shown once connected', async () => {
+    pushAvailable();
+    await joinAs();
+    await settle({ kind: 'waiting' });
+    expect(btn(NOTIFY)).toBeInTheDocument();
+    await settle({ kind: 'connected', peer: BOB });
+    expect(screen.queryByRole('button', { name: NOTIFY })).toBeNull();
+  });
+
+  it('push disabled on the server → no button', async () => {
+    await joinAs();
+    await settle({ kind: 'waiting' });
+    expect(screen.queryByRole('button', { name: NOTIFY })).toBeNull();
+  });
+
+  it('click → permission → subscribe → handed to the session', async () => {
+    pushAvailable();
+    h.push.requestNotificationPermission.mockImplementation(async () => {
+      h.push.notificationPermission.mockReturnValue('granted');
+      return 'granted';
+    });
+    await joinAs();
+    await settle({ kind: 'waiting' });
+    await act(async () => {
+      fireEvent.click(btn(NOTIFY));
+    });
+    expect(h.push.subscribe).toHaveBeenCalledWith('KEY');
+    expect(session().setPushSubscription).toHaveBeenLastCalledWith(SUB);
+    expect(screen.queryByRole('button', { name: NOTIFY })).toBeNull();
+  });
+
+  it('permission already granted → subscribes silently on join (no button)', async () => {
+    pushAvailable('granted');
+    await joinAs();
+    expect(h.push.subscribe).not.toHaveBeenCalled(); // not before we're in the room
+    await settle({ kind: 'waiting' });
+    expect(screen.queryByRole('button', { name: NOTIFY })).toBeNull();
+    expect(h.push.subscribe).toHaveBeenCalledTimes(1);
+    expect(session().setPushSubscription).toHaveBeenLastCalledWith(SUB);
+    // Back to waiting later: already held, not subscribed again.
+    await settle({ kind: 'connected', peer: BOB });
+    await settle({ kind: 'waiting', lastLeft: 'Bob' });
+    expect(h.push.subscribe).toHaveBeenCalledTimes(1);
+  });
+
+  it('granted but push unsupported (e.g. iOS Safari tab) → no silent subscribe', async () => {
+    pushAvailable('granted');
+    h.push.pushSupported.mockReturnValue(false);
+    await joinAs();
+    await settle({ kind: 'waiting' });
+    expect(h.push.subscribe).not.toHaveBeenCalled();
+  });
+
+  it('the held subscription is re-applied to a fresh session after "Try again"', async () => {
+    pushAvailable('granted');
+    await joinAs();
+    await settle({ kind: 'waiting' });
+    await settle({ kind: 'connected', peer: BOB });
+    await settle({ kind: 'error', error: 'peer-connection-failed' });
+    await act(async () => {
+      fireEvent.click(btn('Try again'));
+    });
+    expect(h.FakeSession.instances).toHaveLength(2);
+    expect(session().setPushSubscription).toHaveBeenCalledWith(SUB);
+    expect(h.push.subscribe).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('Room: joined fallback (no push)', () => {
+  let hidden: boolean;
+  beforeEach(() => {
+    hidden = true;
+    vi.spyOn(document, 'hidden', 'get').mockImplementation(() => hidden);
+  });
+
+  it('waiting → connecting-peer while hidden → fallback once with the name', async () => {
+    await joinAs();
+    await settle({ kind: 'waiting' });
+    await settle({ kind: 'connecting-peer', peer: BOB });
+    expect(h.notifyJoinedFallback).toHaveBeenCalledWith('Bob');
+    await settle({ kind: 'connected', peer: BOB });
+    expect(h.notifyJoinedFallback).toHaveBeenCalledTimes(1);
+  });
+
+  it('waiting → connected directly also counts as an arrival', async () => {
+    await joinAs();
+    await settle({ kind: 'waiting' });
+    await settle({ kind: 'connected', peer: BOB });
+    expect(h.notifyJoinedFallback).toHaveBeenCalledWith('Bob');
+  });
+
+  it('each new arrival notifies again (after the previous peer left)', async () => {
+    await joinAs();
+    await settle({ kind: 'waiting' });
+    await settle({ kind: 'connecting-peer', peer: BOB });
+    await settle({ kind: 'waiting', lastLeft: 'Bob' });
+    await settle({ kind: 'connecting-peer', peer: { id: 'q', name: 'Cy' } });
+    expect(h.notifyJoinedFallback).toHaveBeenCalledTimes(2);
+    expect(h.notifyJoinedFallback).toHaveBeenLastCalledWith('Cy');
+    expect(h.restoreTitle).toHaveBeenCalledTimes(1); // the first title was restored first
+  });
+
+  it('page visible → no fallback', async () => {
+    hidden = false;
+    await joinAs();
+    await settle({ kind: 'waiting' });
+    await settle({ kind: 'connecting-peer', peer: BOB });
+    expect(h.notifyJoinedFallback).not.toHaveBeenCalled();
+  });
+
+  it('joining second (no waiting first) → no fallback', async () => {
+    await joinAs();
+    await settle({ kind: 'connecting-peer', peer: BOB });
+    await settle({ kind: 'connected', peer: BOB });
+    expect(h.notifyJoinedFallback).not.toHaveBeenCalled();
+  });
+
+  it('push active (Room holds a subscription) → no fallback', async () => {
+    pushAvailable('granted');
+    await joinAs();
+    await settle({ kind: 'waiting' });
+    expect(session().setPushSubscription).toHaveBeenLastCalledWith(SUB);
+    await settle({ kind: 'connecting-peer', peer: BOB });
+    expect(h.notifyJoinedFallback).not.toHaveBeenCalled();
+  });
+
+  it('leaving the call restores the title', async () => {
+    await joinAs();
+    await settle({ kind: 'waiting' });
+    await settle({ kind: 'connecting-peer', peer: BOB });
+    fireEvent.click(btn('Hang up'));
+    expect(h.restoreTitle).toHaveBeenCalled();
+  });
+});
+
+describe('Room: wake lock', () => {
+  let request: ReturnType<typeof vi.fn>;
+  let release: ReturnType<typeof vi.fn>;
+  beforeEach(() => {
+    release = vi.fn(async () => {});
+    request = vi.fn(async () => ({ released: false, release }));
+    Object.defineProperty(navigator, 'wakeLock', { value: { request }, configurable: true });
+  });
+  afterEach(() => {
+    delete (navigator as { wakeLock?: unknown }).wakeLock;
+  });
+
+  it('held while in the call, released on hang up', async () => {
+    renderRoom();
+    await turnOn();
+    typeName('Ann');
+    expect(request).not.toHaveBeenCalled(); // not on pre-join
+    await act(async () => {
+      fireEvent.click(btn('Join'));
+    });
+    await settle({ kind: 'waiting' });
+    expect(request).toHaveBeenCalledWith('screen');
+    fireEvent.click(btn('Hang up'));
+    expect(release).toHaveBeenCalled();
+  });
+});
+
+describe('Room: resume camera', () => {
+  const RESUME = 'Tap to resume camera';
+  let visibility: DocumentVisibilityState;
+  beforeEach(() => {
+    visibility = 'visible';
+    vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility);
+  });
+  function becomeVisible() {
+    visibility = 'visible';
+    act(() => void document.dispatchEvent(new Event('visibilitychange')));
+  }
+  async function connectedWithEndedTracks(video = true) {
+    if (!video) h.acquireMedia.mockImplementationOnce(async () => fakeStream(false));
+    await joinAs();
+    const stream = await (h.acquireMedia.mock.results[0]?.value as Promise<MediaStream>);
+    await settle({ kind: 'connected', peer: BOB });
+    for (const t of stream.getTracks()) (t as { readyState: string }).readyState = 'ended';
+    return stream;
+  }
+
+  it('no button while the tracks are live', async () => {
+    await joinAs();
+    await settle({ kind: 'connected', peer: BOB });
+    becomeVisible();
+    expect(screen.queryByRole('button', { name: RESUME })).toBeNull();
+  });
+
+  it('tracks ended (iOS background) → visible again → button; tap re-acquires and swaps in place', async () => {
+    const old = await connectedWithEndedTracks();
+    expect(screen.queryByRole('button', { name: RESUME })).toBeNull(); // only checked on visible
+    becomeVisible();
+    const fresh = fakeStream();
+    h.acquireMedia.mockResolvedValueOnce(fresh);
+    await act(async () => {
+      fireEvent.click(btn(RESUME));
+    });
+    expect(h.acquireMedia).toHaveBeenLastCalledWith({});
+    expect(session().replaceLocalStream).toHaveBeenCalledWith(fresh);
+    expect(h.FakeSession.instances).toHaveLength(1); // no rejoin
+    expect(h.stopStream).toHaveBeenCalledWith(old);
+    expect(h.stopStream).not.toHaveBeenCalledWith(fresh);
+    expect(screen.queryByRole('button', { name: RESUME })).toBeNull();
+    expect((screen.getByLabelText('Your camera') as HTMLVideoElement).srcObject).toBe(fresh); // local preview updated
+    // Hang up now stops the new tracks.
+    fireEvent.click(btn('Hang up'));
+    expect(h.stopStream).toHaveBeenCalledWith(fresh);
+  });
+
+  it('keeps the mute/camera-off choices on the new tracks', async () => {
+    await joinAs();
+    await settle({ kind: 'connected', peer: BOB });
+    fireEvent.click(btn(/mic/i));
+    const stream = await (h.acquireMedia.mock.results[0]?.value as Promise<MediaStream>);
+    for (const t of stream.getTracks()) (t as { readyState: string }).readyState = 'ended';
+    becomeVisible();
+    const fresh = fakeStream();
+    h.acquireMedia.mockResolvedValueOnce(fresh);
+    await act(async () => {
+      fireEvent.click(btn(RESUME));
+    });
+    expect(h.setTrackEnabled).toHaveBeenCalledWith(fresh, 'audio', false);
+    expect(h.setTrackEnabled).toHaveBeenCalledWith(fresh, 'video', true);
+  });
+
+  it('audio-only call → re-acquires audio only', async () => {
+    await connectedWithEndedTracks(false);
+    becomeVisible();
+    h.acquireMedia.mockResolvedValueOnce(fakeStream(false));
+    await act(async () => {
+      fireEvent.click(btn(RESUME));
+    });
+    expect(h.acquireMedia).toHaveBeenLastCalledWith({ video: false });
+  });
+
+  it('camera blocked on re-acquire → the media error copy; button stays to retry', async () => {
+    await connectedWithEndedTracks();
+    becomeVisible();
+    h.acquireMedia.mockRejectedValueOnce(new LocalMediaError('denied'));
+    await act(async () => {
+      fireEvent.click(btn(RESUME));
+    });
+    expect(
+      screen.getByText(
+        "Camera and microphone are blocked. Allow them in your browser's site settings, then try again.",
+      ),
+    ).toBeInTheDocument();
+    expect(btn(RESUME)).toBeInTheDocument();
+    expect(session().replaceLocalStream).not.toHaveBeenCalled();
+  });
+
+  it('replaceLocalStream rejects → new tracks stopped, old kept, error copy shown', async () => {
+    const old = await connectedWithEndedTracks();
+    becomeVisible();
+    const fresh = fakeStream();
+    h.acquireMedia.mockResolvedValueOnce(fresh);
+    session().replaceLocalStream.mockRejectedValueOnce(new Error('replaceTrack failed'));
+    await act(async () => {
+      fireEvent.click(btn(RESUME));
+    });
+    expect(h.stopStream).toHaveBeenCalledWith(fresh);
+    expect(h.stopStream).not.toHaveBeenCalledWith(old);
+    expect(screen.getByText("Couldn't turn on your camera and microphone.")).toBeInTheDocument();
+    expect(btn(RESUME)).toBeInTheDocument();
+  });
+
+  it('not offered outside an active call (e.g. error screen)', async () => {
+    const stream = await connectedWithEndedTracks();
+    void stream;
+    await settle({ kind: 'error', error: 'server-unreachable' });
+    becomeVisible();
+    expect(screen.queryByRole('button', { name: RESUME })).toBeNull();
   });
 });

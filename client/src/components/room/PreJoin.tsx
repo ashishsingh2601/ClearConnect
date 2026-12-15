@@ -1,18 +1,14 @@
 import type { FormEvent } from 'react';
 import { NAME_MAX, normalizeName, type MediaState } from '@clearconnect/shared';
-import type { MediaErrorKind } from '../../call/media';
 import { roomUrl } from '../../lib/roomInput';
 import { useFocusOnMount } from '../../hooks/useFocusOnMount';
 import { OfflineBanner } from '../../pwa/OfflineBanner';
 import { ShareLink } from '../ShareLink';
 import { Video } from '../Video';
 import { MediaToggles } from './MediaToggles';
+import { mediaProblemText, type MediaProblem } from './mediaProblem';
 
-export interface MediaProblem {
-  kind: MediaErrorKind;
-  /** The failed attempt was already audio-only. */
-  audioOnly: boolean;
-}
+export type { MediaProblem };
 
 interface PreJoinProps {
   roomId: string;
@@ -35,19 +31,6 @@ interface PreJoinProps {
 const primary =
   'min-h-12 w-full rounded-lg bg-indigo-500 px-4 text-base font-medium text-white disabled:opacity-50';
 const secondary = 'min-h-12 w-full rounded-lg border border-slate-500 px-4 text-base font-medium';
-
-function problemText(p: MediaProblem): string {
-  switch (p.kind) {
-    case 'denied':
-      return "Camera and microphone are blocked. Allow them in your browser's site settings, then try again.";
-    case 'no-device':
-      return p.audioOnly ? 'No microphone found.' : 'No camera found.';
-    case 'in-use':
-      return 'Your camera is being used by another app. Close it and try again.';
-    default:
-      return "Couldn't turn on your camera and microphone.";
-  }
-}
 
 export function PreJoin(props: PreJoinProps) {
   const { stream, media, problem, busy, name } = props;
@@ -87,7 +70,7 @@ export function PreJoin(props: PreJoinProps) {
       ) : problem ? (
         <div className="flex flex-col gap-3">
           <p role="alert" className="text-red-300">
-            {problemText(problem)}
+            {mediaProblemText(problem)}
           </p>
           {problem.kind === 'no-device' && !problem.audioOnly && (
             <button

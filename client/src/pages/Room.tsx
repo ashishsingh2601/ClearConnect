@@ -5,6 +5,7 @@ import {
   isValidRoomId,
   normalizeName,
   type MediaState,
+  type PushSubscriptionData,
 } from '@clearconnect/shared';
 import {
   acquireMedia,
@@ -17,13 +18,17 @@ import {
 import { useCall } from '../call/useCall';
 import { CallEnded } from '../components/room/CallEnded';
 import { InCall } from '../components/room/InCall';
+import { mediaProblemText } from '../components/room/mediaProblem';
 import { PreJoin, type MediaProblem } from '../components/room/PreJoin';
 import { RoomMessage } from '../components/room/RoomMessage';
 import { prewarmSignaling } from '../lib/prewarm';
 import { getSavedName, saveName } from '../lib/storage';
+import { notifyJoinedFallback } from '../push/joinedFallback';
+import { getPushKey, notificationPermission, pushSupported, subscribe } from '../push/push';
 import { setCallActive } from '../pwa/callActivity';
 import { OfflineBanner } from '../pwa/OfflineBanner';
 import { useOnline } from '../pwa/useOnline';
+import { useWakeLock } from '../pwa/useWakeLock';
 import type { CallError, CallState } from '../call/CallSession';
 
 type Kind = 'audio' | 'video';
@@ -101,6 +106,8 @@ function RoomFlow({ roomId }: { roomId: string }) {
   const [joinedName, setJoinedName] = useState('');
   const [nameRejected, setNameRejected] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  // Push subscription handed to the session ("push active"); kept across call attempts.
+  const [pushSub, setPushSub] = useState<PushSubscriptionData | null>(null);
   const online = useOnline();
 
   const streamRef = useRef<MediaStream | null>(null);
@@ -182,6 +189,13 @@ function RoomFlow({ roomId }: { roomId: string }) {
     backToPreJoin();
   }, [backToPreJoin]);
   const onRejoin = useCallback(() => setAttempt((a) => a + 1), []);
+  /** "Tap to resume camera" swapped in fresh tracks: they become the owned stream, old ones stop. */
+  const onStreamReplaced = useCallback((next: MediaStream) => {
+    const old = streamRef.current;
+    streamRef.current = next;
+    setStream(next);
+    if (old && old !== next) stopStream(old);
+  }, []);
   /** "Use it here": take the seat back from the other tab with fresh media. */
   function onTakeOver() {
     releaseStream();
@@ -207,6 +221,9 @@ function RoomFlow({ roomId }: { roomId: string }) {
         onRejoin={onRejoin}
         onTerminalError={stopTracks}
         onTakeOver={onTakeOver}
+        pushSub={pushSub}
+        onPushSubscribed={setPushSub}
+        onStreamReplaced={onStreamReplaced}
       />
     );
   }
@@ -244,27 +261,131 @@ interface CallScreenProps {
   onRejoin: () => void;
   onTerminalError: () => void;
   onTakeOver: () => void;
+  pushSub: PushSubscriptionData | null;
+  onPushSubscribed: (sub: PushSubscriptionData) => void;
+  onStreamReplaced: (stream: MediaStream) => void;
 }
 
 /** One call attempt: remounted (new key) for "Try again", which creates a fresh CallSession. */
 function CallScreen(props: CallScreenProps) {
-  const { onEnded, onInvalidName, onTerminalError } = props;
+  const { onEnded, onInvalidName, onTerminalError, pushSub, onPushSubscribed, onStreamReplaced } =
+    props;
   const startNew = useStartNewCall();
+  // The session keeps the stream it started with: a resumed camera is swapped in with
+  // replaceLocalStream (a new localStream here would recreate the session, i.e. a full rejoin).
+  const [sessionStream] = useState(props.stream);
   const call = useCall({
     roomId: props.roomId,
     name: props.name,
-    localStream: props.stream,
+    localStream: sessionStream,
     enabled: true,
     initialMedia: props.media,
   });
-  const { state } = call;
+  const { state, setPushSubscription, replaceLocalStream } = call;
   const online = useOnline();
+
+  const mountedRef = useRef(false);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const active = ACTIVE_STATES.includes(state.kind);
   useEffect(() => {
     setCallActive(active);
     return () => setCallActive(false);
   }, [active]);
+  useWakeLock(active);
+
+  // ---- "<name> joined the call": push when we hold a subscription, in-page fallback otherwise.
+  const pushActive = pushSub !== null;
+  useEffect(() => setPushSubscription(pushSub), [setPushSubscription, pushSub]);
+
+  // Permission already granted: subscribe silently once we're waiting in the room.
+  const waiting = state.kind === 'waiting';
+  const subscribingRef = useRef(false);
+  useEffect(() => {
+    if (!waiting || pushActive || subscribingRef.current) return;
+    if (!pushSupported() || notificationPermission() !== 'granted') return;
+    subscribingRef.current = true;
+    void (async () => {
+      const key = await getPushKey();
+      const sub = key ? await subscribe(key) : null;
+      subscribingRef.current = false;
+      if (sub && mountedRef.current) onPushSubscribed(sub);
+    })();
+  }, [waiting, pushActive, onPushSubscribed]);
+
+  const prevKindRef = useRef(state.kind);
+  const restoreTitleRef = useRef<(() => void) | null>(null);
+  const arrival =
+    state.kind === 'connecting-peer' || state.kind === 'connected' ? state.peer.name : null;
+  useEffect(() => {
+    const prev = prevKindRef.current;
+    prevKindRef.current = state.kind;
+    if (prev !== 'waiting' || arrival === null) return; // only a new peer arriving while we wait
+    if (pushActive || !document.hidden) return;
+    restoreTitleRef.current?.();
+    restoreTitleRef.current = notifyJoinedFallback(arrival || 'Someone');
+  }, [state.kind, arrival, pushActive]);
+  useEffect(() => {
+    const restoreTitle = restoreTitleRef;
+    return () => restoreTitle.current?.();
+  }, []);
+
+  // ---- Resume camera: iOS kills local tracks while the app is in the background.
+  const streamRef = useRef(props.stream);
+  useEffect(() => {
+    streamRef.current = props.stream;
+  });
+  const [needsResume, setNeedsResume] = useState(false);
+  const [resumeBusy, setResumeBusy] = useState(false);
+  const [resumeError, setResumeError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!active) return;
+    const onVisibility = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (streamRef.current.getTracks().some((t) => t.readyState === 'ended')) setNeedsResume(true);
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, [active]);
+
+  async function resumeCamera() {
+    if (resumeBusy) return;
+    const audioOnly = props.stream.getVideoTracks().length === 0; // same choice as at join
+    const fail = (err: unknown) => {
+      const kind = err instanceof LocalMediaError ? err.kind : classifyMediaError(err);
+      setResumeError(mediaProblemText({ kind, audioOnly }));
+      setResumeBusy(false);
+    };
+    setResumeBusy(true);
+    setResumeError(null);
+    let next: MediaStream;
+    try {
+      next = await acquireMedia(audioOnly ? { video: false } : {});
+    } catch (err) {
+      if (mountedRef.current) fail(err);
+      return;
+    }
+    if (!mountedRef.current) return stopStream(next);
+    // Keep mute / camera-off as they were.
+    setTrackEnabled(next, 'audio', props.media.audio);
+    setTrackEnabled(next, 'video', props.media.video);
+    try {
+      await replaceLocalStream(next);
+    } catch (err) {
+      stopStream(next); // the old tracks stay with the call
+      if (mountedRef.current) fail(err);
+      return;
+    }
+    if (!mountedRef.current) return stopStream(next);
+    onStreamReplaced(next); // stops the old tracks, updates the preview
+    setNeedsResume(false);
+    setResumeBusy(false);
+  }
 
   // Remember the peer's name for the "Couldn't connect to <name>" message.
   const [peerName, setPeerName] = useState('');
@@ -338,6 +459,12 @@ function CallScreen(props: CallScreenProps) {
           call.hangUp();
           onEnded();
         }}
+        onPushSubscribed={pushActive ? undefined : onPushSubscribed}
+        resume={
+          active && needsResume
+            ? { busy: resumeBusy, error: resumeError, onResume: () => void resumeCamera() }
+            : null
+        }
       />
       {/* Offline never ends or replaces the call: CallSession's own reconnect logic keeps running. */}
       {!online && <OfflineBanner variant="in-call" />}

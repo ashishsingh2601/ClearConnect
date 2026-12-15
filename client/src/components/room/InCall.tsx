@@ -1,10 +1,11 @@
-import { PhoneOff } from 'lucide-react';
-import type { MediaState } from '@clearconnect/shared';
+import { Camera, PhoneOff } from 'lucide-react';
+import type { MediaState, PushSubscriptionData } from '@clearconnect/shared';
 import type { CallState } from '../../call/CallSession';
 import { useFocusOnMount } from '../../hooks/useFocusOnMount';
 import { roomUrl } from '../../lib/roomInput';
 import { ShareLink } from '../ShareLink';
 import { Video } from '../Video';
+import { NotifyButton } from '../../push/NotifyButton';
 import { MediaToggles } from './MediaToggles';
 
 interface InCallProps {
@@ -16,6 +17,10 @@ interface InCallProps {
   media: MediaState;
   onToggle: (kind: 'audio' | 'video') => void;
   onHangUp: () => void;
+  /** Offer "Notify me when someone joins" while waiting; omitted when push is already active. */
+  onPushSubscribed?: (sub: PushSubscriptionData) => void;
+  /** The local tracks were killed in the background: offer "Tap to resume camera". */
+  resume?: { busy: boolean; error: string | null; onResume: () => void } | null;
 }
 
 function statusText(state: CallState): string | null {
@@ -68,6 +73,27 @@ export function InCall(props: InCallProps) {
           {status !== null && <p className="text-lg font-medium">{status}</p>}
         </div>
         {state.kind === 'waiting' && <ShareLink url={roomUrl(props.roomId)} />}
+        {state.kind === 'waiting' && props.onPushSubscribed && (
+          <NotifyButton onSubscribed={props.onPushSubscribed} />
+        )}
+        {props.resume && (
+          <>
+            <button
+              type="button"
+              onClick={props.resume.onResume}
+              disabled={props.resume.busy}
+              className="inline-flex min-h-12 items-center justify-center gap-2 rounded-lg bg-indigo-500 px-5 text-base font-medium text-white disabled:opacity-50"
+            >
+              <Camera aria-hidden className="size-5" />
+              Tap to resume camera
+            </button>
+            {props.resume.error && (
+              <p role="alert" className="rounded bg-black/60 px-3 py-2 text-sm">
+                {props.resume.error}
+              </p>
+            )}
+          </>
+        )}
       </div>
 
       <Video

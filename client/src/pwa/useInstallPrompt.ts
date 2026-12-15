@@ -1,4 +1,5 @@
 import { useState, useSyncExternalStore } from 'react';
+import { isIos, isStandalone } from './platform';
 
 /** Chromium's `beforeinstallprompt` event (not in lib.dom). */
 interface BeforeInstallPromptEvent extends Event {
@@ -38,20 +39,11 @@ function subscribe(onChange: () => void): () => void {
 const getSnapshot = () => deferred;
 const getServerSnapshot = () => null;
 
-function isStandalone(): boolean {
-  const media =
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(display-mode: standalone)').matches;
-  const iosStandalone = (navigator as Navigator & { standalone?: boolean }).standalone === true;
-  return media || iosStandalone;
-}
-
-/** iPhone/iPad Safari. iPadOS reports a Mac UA, told apart by touch support. */
+/** iPhone/iPad Safari. */
 function isIosSafari(): boolean {
   const ua = navigator.userAgent;
-  const ios = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
   // Chrome/Firefox/Edge/Opera on iOS put their own token in the UA.
-  return ios && /Safari/.test(ua) && !/CriOS|FxiOS|EdgiOS|OPiOS/.test(ua);
+  return isIos() && /Safari/.test(ua) && !/CriOS|FxiOS|EdgiOS|OPiOS/.test(ua);
 }
 
 function readDismissed(): boolean {

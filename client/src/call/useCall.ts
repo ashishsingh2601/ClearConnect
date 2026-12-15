@@ -25,7 +25,10 @@ export interface UseCall {
   hangUp(): void;
   retry(): void;
   setMediaState(m: MediaState): void;
-  /** Relayed to the live session (sent now if in the room, and after every join ack). */
+  /**
+   * Relayed to the live session (sent now if in the room, and after every join ack). The latest
+   * value is kept and applied to any session created later.
+   */
   setPushSubscription(sub: PushSubscriptionData | null): void;
   /** Swaps local tracks in place on the live session; the caller still owns (and stops) old tracks. */
   replaceLocalStream(stream: MediaStream): Promise<void>;
@@ -60,6 +63,9 @@ export function useCall({
   useEffect(() => {
     initialMediaRef.current = initialMedia;
   });
+  // Latest push subscription: a session can be recreated (or not exist yet) when it's set, and
+  // each new session starts without one, so it's applied to every session as it starts.
+  const pushSubRef = useRef<PushSubscriptionData | null>(null);
 
   useEffect(() => {
     if (!enabled || !localStream) return;
@@ -78,6 +84,7 @@ export function useCall({
       s.on('remoteMedia', (remoteMedia) => update({ remoteMedia })),
     ];
     if (initialMediaRef.current) s.setMediaState(initialMediaRef.current);
+    if (pushSubRef.current) s.setPushSubscription(pushSubRef.current);
     s.start();
 
     const onPageHide = () => s.hangUp();
@@ -103,10 +110,10 @@ export function useCall({
   const hangUp = useCallback(() => sessionRef.current?.hangUp(), []);
   const retry = useCallback(() => sessionRef.current?.retry(), []);
   const setMediaState = useCallback((m: MediaState) => sessionRef.current?.setMediaState(m), []);
-  const setPushSubscription = useCallback(
-    (sub: PushSubscriptionData | null) => sessionRef.current?.setPushSubscription(sub),
-    [],
-  );
+  const setPushSubscription = useCallback((sub: PushSubscriptionData | null) => {
+    pushSubRef.current = sub;
+    sessionRef.current?.setPushSubscription(sub);
+  }, []);
   const replaceLocalStream = useCallback(
     async (stream: MediaStream) => sessionRef.current?.replaceLocalStream(stream),
     [],
