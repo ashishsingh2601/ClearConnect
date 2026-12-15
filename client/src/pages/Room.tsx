@@ -23,7 +23,7 @@ import { PreJoin, type MediaProblem } from '../components/room/PreJoin';
 import { RoomMessage } from '../components/room/RoomMessage';
 import { prewarmSignaling } from '../lib/prewarm';
 import { getSavedName, saveName } from '../lib/storage';
-import { notifyJoinedFallback } from '../push/joinedFallback';
+import { notifyJoinedFallback, primeJoinAlertAudio } from '../push/joinedFallback';
 import { getPushKey, notificationPermission, pushSupported, subscribe } from '../push/push';
 import { setCallActive } from '../pwa/callActivity';
 import { OfflineBanner } from '../pwa/OfflineBanner';
@@ -156,6 +156,7 @@ function RoomFlow({ roomId }: { roomId: string }) {
   function join() {
     const n = normalizeName(name);
     if (!n || !stream || !online) return; // offline: never start connecting from pre-join
+    primeJoinAlertAudio(); // in the tap, so the "joined" chime may play later while hidden
     saveName(n);
     setName(n);
     setJoinedName(n);

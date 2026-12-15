@@ -53,11 +53,15 @@ const h = vi.hoisted(() => {
     },
     restoreTitle: vi.fn(),
     notifyJoinedFallback: vi.fn(),
+    primeJoinAlertAudio: vi.fn(),
   };
 });
 
 vi.mock('../push/push', () => h.push);
-vi.mock('../push/joinedFallback', () => ({ notifyJoinedFallback: h.notifyJoinedFallback }));
+vi.mock('../push/joinedFallback', () => ({
+  notifyJoinedFallback: h.notifyJoinedFallback,
+  primeJoinAlertAudio: h.primeJoinAlertAudio,
+}));
 
 vi.mock('../lib/prewarm', () => ({ prewarmSignaling: h.prewarm }));
 vi.mock('../call/CallSession', () => ({ CallSession: h.FakeSession }));
@@ -139,6 +143,7 @@ beforeEach(() => {
   h.push.requestNotificationPermission.mockReset().mockResolvedValue('default');
   h.push.isPushDeclined.mockReset().mockReturnValue(false);
   h.restoreTitle.mockReset();
+  h.primeJoinAlertAudio.mockReset();
   h.notifyJoinedFallback.mockReset().mockReturnValue(h.restoreTitle);
 });
 afterEach(() => vi.restoreAllMocks());
@@ -203,6 +208,17 @@ describe('Room: pre-join', () => {
     expect(session().opts).toMatchObject({ roomId: 'abc-defg-hjk', name: 'Ann Lee' });
     expect(session().start).toHaveBeenCalled();
     expect(localStorage.getItem('cc:name')).toBe('Ann Lee');
+  });
+
+  it('the Join tap primes the join-alert audio (user gesture, for the hidden-page chime)', async () => {
+    renderRoom();
+    await turnOn();
+    typeName('Ann');
+    expect(h.primeJoinAlertAudio).not.toHaveBeenCalled();
+    await act(async () => {
+      fireEvent.click(btn('Join'));
+    });
+    expect(h.primeJoinAlertAudio).toHaveBeenCalledTimes(1);
   });
 
   it('denied → blocked message + Try again', async () => {

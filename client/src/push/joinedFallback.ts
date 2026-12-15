@@ -1,10 +1,39 @@
-/** Two short rising tones, ~450 ms in all. Generated, no audio asset. */
-function playChime(): void {
+function audioContextClass(): typeof AudioContext | undefined {
   const Ctx: typeof AudioContext | undefined =
     window.AudioContext ??
     (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-  if (typeof Ctx !== 'function') return;
-  const ctx = new Ctx();
+  return typeof Ctx === 'function' ? Ctx : undefined;
+}
+
+// Autoplay policy: a context created while the page is hidden (no user gesture) stays suspended
+// and plays nothing. One created/resumed during a tap (Join, "Notify me") can play later.
+let shared: AudioContext | null = null;
+
+/** Call from a user gesture (the Join tap): creates or resumes the context the chime will use. */
+export function primeJoinAlertAudio(): void {
+  try {
+    const Ctx = audioContextClass();
+    if (!Ctx) return;
+    shared ??= new Ctx();
+    void shared.resume?.().catch(() => undefined);
+  } catch {
+    // audio unavailable here
+  }
+}
+
+export function resetJoinAlertAudioForTests(): void {
+  shared = null;
+}
+
+/** Two short rising tones, ~450 ms in all. Generated, no audio asset. */
+function playChime(): void {
+  let ctx = shared;
+  const own = !ctx; // not primed: a one-off context, released afterwards
+  if (!ctx) {
+    const Ctx = audioContextClass();
+    if (!Ctx) return;
+    ctx = new Ctx();
+  }
   void ctx.resume?.().catch(() => undefined);
   const t0 = ctx.currentTime;
   const tones: [freq: number, start: number, end: number][] = [
@@ -24,7 +53,7 @@ function playChime(): void {
     osc.start(t0 + start);
     osc.stop(t0 + end);
   }
-  setTimeout(() => void ctx.close().catch(() => undefined), 700);
+  if (own) setTimeout(() => void ctx.close().catch(() => undefined), 700);
 }
 
 /**

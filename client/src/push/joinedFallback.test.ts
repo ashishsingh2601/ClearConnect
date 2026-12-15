@@ -1,10 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { notifyJoinedFallback } from './joinedFallback';
+import {
+  notifyJoinedFallback,
+  primeJoinAlertAudio,
+  resetJoinAlertAudioForTests,
+} from './joinedFallback';
 
 let hidden: boolean;
 let vibrate: ReturnType<typeof vi.fn>;
 let oscillators: { frequency: { setValueAtTime: unknown }; start: unknown; stop: unknown }[];
 let closed: number;
+let created: FakeAudioContext[];
 
 function setHidden(h: boolean) {
   hidden = h;
@@ -12,6 +17,9 @@ function setHidden(h: boolean) {
 }
 
 class FakeAudioContext {
+  constructor() {
+    created.push(this);
+  }
   currentTime = 0;
   state = 'running';
   destination = {};
@@ -46,6 +54,8 @@ beforeEach(() => {
   hidden = true;
   oscillators = [];
   closed = 0;
+  created = [];
+  resetJoinAlertAudioForTests();
   vi.spyOn(document, 'hidden', 'get').mockImplementation(() => hidden);
   vibrate = vi.fn(() => true);
   Object.defineProperty(navigator, 'vibrate', { value: vibrate, configurable: true });
@@ -120,6 +130,42 @@ describe('notifyJoinedFallback', () => {
       },
     );
     expect(() => notifyJoinedFallback('Bob')).not.toThrow();
+    expect(document.title).toBe('● Bob joined');
+  });
+});
+
+// Autoplay policy: an AudioContext made while the page is hidden (no user gesture) stays
+// suspended. One created/resumed during the Join tap can still play later, while hidden.
+describe('primeJoinAlertAudio', () => {
+  it('creates and resumes one shared context; the hidden-page chime reuses it and keeps it', () => {
+    vi.useFakeTimers();
+    primeJoinAlertAudio();
+    primeJoinAlertAudio();
+    expect(created).toHaveLength(1);
+    expect(created[0]!.resume).toHaveBeenCalledTimes(2);
+    notifyJoinedFallback('Bob');
+    expect(created).toHaveLength(1); // no new context while hidden
+    expect(oscillators).toHaveLength(2);
+    vi.advanceTimersByTime(1000);
+    expect(closed).toBe(0); // shared: kept for the next alert
+    notifyJoinedFallback('Cy');
+    expect(created).toHaveLength(1);
+    expect(oscillators).toHaveLength(4);
+  });
+
+  it('no AudioContext, or a throwing one → no throw; the fallback still works', () => {
+    vi.stubGlobal('AudioContext', undefined);
+    expect(() => primeJoinAlertAudio()).not.toThrow();
+    vi.stubGlobal(
+      'AudioContext',
+      class {
+        constructor() {
+          throw new Error('no audio');
+        }
+      },
+    );
+    expect(() => primeJoinAlertAudio()).not.toThrow();
+    notifyJoinedFallback('Bob');
     expect(document.title).toBe('● Bob joined');
   });
 });

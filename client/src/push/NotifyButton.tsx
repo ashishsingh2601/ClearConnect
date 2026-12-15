@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Bell } from 'lucide-react';
 import type { PushSubscriptionData } from '@clearconnect/shared';
+import { primeJoinAlertAudio } from './joinedFallback';
 import {
   getPushKey,
   isPushDeclined,
@@ -45,6 +46,7 @@ export function NotifyButton({
 
   async function onClick() {
     if (!key) return;
+    primeJoinAlertAudio(); // a user gesture: lets the fallback chime play if push fails later
     setBusy(true);
     const permission = await requestNotificationPermission();
     if (permission === 'granted') {

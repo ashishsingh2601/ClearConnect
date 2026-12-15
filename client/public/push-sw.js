@@ -51,7 +51,6 @@ self.addEventListener('push', (event) => {
         tag: 'joined-' + payload.roomId,
         renotify: true,
         icon: '/icons/icon-192.png',
-        badge: '/icons/icon-192.png',
         data: { roomId: payload.roomId },
       });
     }),

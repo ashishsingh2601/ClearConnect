@@ -1,6 +1,6 @@
 # ClearConnect
 
-Free 1:1 video calls in your browser. No sign-up, no install.
+Free 1:1 video calls in your browser. No sign-up, no install needed.
 
 **[Start a call at clearconnect.netlify.app](https://clearconnect.netlify.app)**
 
@@ -49,7 +49,7 @@ To be told when the other person arrives, click **Notify me when someone joins**
 - **"Your browser can't make video calls."** Use the latest Chrome, Safari, Firefox or Edge.
 - **"You're offline. Calls need an internet connection."** Connect to the internet; the message goes away by itself.
 - **"You're offline — trying to reconnect…"** Your call keeps going and reconnects by itself when your connection comes back.
-- **"Update available"**: click **Reload** to get the newest version. It never interrupts a call.
+- **"Update available."** Click **Reload** to get the newest version. It never interrupts a call.
 
 ## Privacy
 

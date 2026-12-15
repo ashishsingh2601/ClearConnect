@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as joinedFallback from './joinedFallback';
 import { NotifyButton } from './NotifyButton';
 import { resetPushKeyForTests } from './push';
 import { installPushEnv, pretendIos, SUB_JSON, type PushEnv } from './testGlobals';
@@ -129,5 +130,21 @@ describe('NotifyButton: click', () => {
     });
     expect(onSubscribed).not.toHaveBeenCalled();
     expect(button()).toBeNull();
+  });
+});
+
+describe('NotifyButton: audio', () => {
+  it('the tap primes the join-alert audio before anything async (user gesture)', async () => {
+    const prime = vi.spyOn(joinedFallback, 'primeJoinAlertAudio').mockImplementation(() => {});
+    env.requestPermission.mockImplementation(async () => {
+      expect(prime).toHaveBeenCalledTimes(1);
+      return (env.permission = 'denied');
+    });
+    await renderButton();
+    await act(async () => {
+      fireEvent.click(button()!);
+    });
+    expect(prime).toHaveBeenCalledTimes(1);
+    expect(env.requestPermission).toHaveBeenCalled();
   });
 });
