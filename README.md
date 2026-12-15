@@ -13,6 +13,9 @@ Free 1:1 video calls in your browser. No sign-up, no install.
 - See when the other person is muted
 - Join with audio only if you don't have a camera
 - Rejoin quickly after hanging up
+- Install it as an app on your phone or computer; it opens even when you're offline
+- Your screen stays awake during a call
+- Get a "<name> joined the call" notification while you wait (on iPhone and iPad, only in the installed app)
 
 ## How to use
 
@@ -23,6 +26,15 @@ Free 1:1 video calls in your browser. No sign-up, no install.
 5. The other person opens the link, turns on their camera and mic, enters a name and clicks **Join**. You will be connected.
 
 Got a link or code instead? On the home page, paste it under **Join with a code or link** (for example `k7m-q2xw-p4n`) and click **Join**.
+
+## Install ClearConnect
+
+You can use ClearConnect in your browser, or install it as an app so it opens from your home screen or dock like any other app.
+
+- **Android and desktop (Chrome, Edge):** on the home page, click **Install app**. If you don't see it, open your browser's menu and choose the option to install the app.
+- **iPhone and iPad (Safari):** tap **Share**, then **Add to Home Screen**.
+
+To be told when the other person arrives, click **Notify me when someone joins** while you wait, and allow notifications. On iPhone and iPad this works in the installed app only.
 
 ## Tips & troubleshooting
 
@@ -35,6 +47,9 @@ Got a link or code instead? On the home page, paste it under **Join with a code 
 - **"This call is open in another tab."** The same call can only be active in one tab. Click **Use it here** to move it to this tab.
 - **"Couldn't connect to ..."** Some strict networks (certain workplaces or schools) block calls. Click **Try again**, or try a different network.
 - **"Your browser can't make video calls."** Use the latest Chrome, Safari, Firefox or Edge.
+- **"You're offline. Calls need an internet connection."** Connect to the internet; the message goes away by itself.
+- **"You're offline — trying to reconnect…"** Your call keeps going and reconnects by itself when your connection comes back.
+- **"Update available"**: click **Reload** to get the newest version. It never interrupts a call.
 
 ## Privacy
 
@@ -43,8 +58,6 @@ Your video and audio travel directly between the two browsers in the call. The C
 ## Coming soon
 
 - A redesign for phones and desktop
-- An installable app
-- A "<name> joined the call" notification
 - More reliable connections
 
 ---
