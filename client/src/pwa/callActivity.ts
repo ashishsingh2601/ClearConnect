@@ -18,6 +18,11 @@ function subscribe(onChange: () => void): () => void {
 
 const getSnapshot = () => active;
 
+/** Current value, read outside React (e.g. from a service-worker callback). */
+export function isCallActive(): boolean {
+  return active;
+}
+
 export function useCallActive(): boolean {
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
