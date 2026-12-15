@@ -3,15 +3,20 @@ import { useNavigate } from 'react-router';
 import { generateRoomId } from '@clearconnect/shared';
 import { prewarmSignaling } from '../lib/prewarm';
 import { parseRoomInput } from '../lib/roomInput';
+import { InstallControls } from '../pwa/InstallControls';
+import { OfflineBanner } from '../pwa/OfflineBanner';
+import { useOnline } from '../pwa/useOnline';
 
 export function Home() {
   const navigate = useNavigate();
   const [value, setValue] = useState('');
   const [error, setError] = useState(false);
+  const online = useOnline();
   useEffect(() => prewarmSignaling(), []); // wake a sleeping server while the user decides
 
   function join(e: FormEvent) {
     e.preventDefault();
+    if (!online) return;
     const id = parseRoomInput(value);
     if (!id) {
       setError(true);
@@ -30,10 +35,13 @@ export function Home() {
         </p>
       </header>
 
+      {!online && <OfflineBanner variant="blocking" />}
+
       <button
         type="button"
+        disabled={!online}
         onClick={() => void navigate(`/r/${generateRoomId()}`)}
-        className="min-h-12 rounded-lg bg-indigo-500 px-4 text-base font-medium text-white"
+        className="min-h-12 rounded-lg bg-indigo-500 px-4 text-base font-medium text-white disabled:opacity-50"
       >
         Start a call
       </button>
@@ -63,11 +71,14 @@ export function Home() {
         )}
         <button
           type="submit"
-          className="min-h-12 rounded-lg border border-slate-500 px-4 text-base font-medium"
+          disabled={!online}
+          className="min-h-12 rounded-lg border border-slate-500 px-4 text-base font-medium disabled:opacity-50"
         >
           Join
         </button>
       </form>
+
+      <InstallControls />
     </main>
   );
 }

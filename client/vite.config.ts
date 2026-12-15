@@ -14,7 +14,7 @@ export default defineConfig(({ command, mode }) => {
       tailwindcss(),
       VitePWA({
         registerType: 'prompt', // never auto-reload: the app shows an "Update available" toast
-        injectRegister: false, // registered from React via useRegisterSW (src/pwa/SwRegistration)
+        injectRegister: false, // registered from React via useRegisterSW (src/pwa/UpdateToast)
         strategies: 'generateSW',
         includeManifestIcons: false, // globPatterns already precaches everything in public/
         manifest: {

@@ -1,7 +1,7 @@
 import { createBrowserRouter, Link, RouterProvider } from 'react-router';
 import { Home } from './pages/Home';
 import { Room } from './pages/Room';
-import { SwRegistration } from './pwa/SwRegistration';
+import { UpdateToast } from './pwa/UpdateToast';
 
 function NotFound() {
   return (
@@ -23,8 +23,8 @@ const router = createBrowserRouter([
 export function App() {
   return (
     <>
-      <SwRegistration />
       <RouterProvider router={router} />
+      <UpdateToast />
     </>
   );
 }

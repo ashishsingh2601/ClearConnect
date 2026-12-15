@@ -21,12 +21,25 @@ import { PreJoin, type MediaProblem } from '../components/room/PreJoin';
 import { RoomMessage } from '../components/room/RoomMessage';
 import { prewarmSignaling } from '../lib/prewarm';
 import { getSavedName, saveName } from '../lib/storage';
-import type { CallError } from '../call/CallSession';
+import { setCallActive } from '../pwa/callActivity';
+import { OfflineBanner } from '../pwa/OfflineBanner';
+import { useOnline } from '../pwa/useOnline';
+import type { CallError, CallState } from '../call/CallSession';
 
 type Kind = 'audio' | 'video';
 
 /** Errors with no way back into this call attempt: camera and mic are turned off. */
 const TERMINAL_ERRORS: readonly CallError[] = ['room-full', 'invalid-room', 'replaced'];
+
+/** Call states that count as "in a call": the update toast waits, offline never interrupts. */
+const ACTIVE_STATES: readonly CallState['kind'][] = [
+  'connecting',
+  'waking',
+  'waiting',
+  'connecting-peer',
+  'connected',
+  'reconnecting',
+];
 
 function useStartNewCall() {
   const navigate = useNavigate();
@@ -88,6 +101,7 @@ function RoomFlow({ roomId }: { roomId: string }) {
   const [joinedName, setJoinedName] = useState('');
   const [nameRejected, setNameRejected] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const online = useOnline();
 
   const streamRef = useRef<MediaStream | null>(null);
   const mountedRef = useRef(false);
@@ -134,7 +148,7 @@ function RoomFlow({ roomId }: { roomId: string }) {
 
   function join() {
     const n = normalizeName(name);
-    if (!n || !stream) return;
+    if (!n || !stream || !online) return; // offline: never start connecting from pre-join
     saveName(n);
     setName(n);
     setJoinedName(n);
@@ -214,6 +228,7 @@ function RoomFlow({ roomId }: { roomId: string }) {
       onToggle={toggle}
       onJoin={join}
       focusHeading={attempt > 0}
+      offline={!online}
     />
   );
 }
@@ -243,6 +258,13 @@ function CallScreen(props: CallScreenProps) {
     initialMedia: props.media,
   });
   const { state } = call;
+  const online = useOnline();
+
+  const active = ACTIVE_STATES.includes(state.kind);
+  useEffect(() => {
+    setCallActive(active);
+    return () => setCallActive(false);
+  }, [active]);
 
   // Remember the peer's name for the "Couldn't connect to <name>" message.
   const [peerName, setPeerName] = useState('');
@@ -303,18 +325,22 @@ function CallScreen(props: CallScreenProps) {
   }
 
   return (
-    <InCall
-      roomId={props.roomId}
-      state={state}
-      localStream={props.stream}
-      remoteStream={call.remoteStream}
-      remoteMedia={call.remoteMedia}
-      media={props.media}
-      onToggle={(kind) => call.setMediaState(props.onToggle(kind))}
-      onHangUp={() => {
-        call.hangUp();
-        onEnded();
-      }}
-    />
+    <>
+      <InCall
+        roomId={props.roomId}
+        state={state}
+        localStream={props.stream}
+        remoteStream={call.remoteStream}
+        remoteMedia={call.remoteMedia}
+        media={props.media}
+        onToggle={(kind) => call.setMediaState(props.onToggle(kind))}
+        onHangUp={() => {
+          call.hangUp();
+          onEnded();
+        }}
+      />
+      {/* Offline never ends or replaces the call: CallSession's own reconnect logic keeps running. */}
+      {!online && <OfflineBanner variant="in-call" />}
+    </>
   );
 }

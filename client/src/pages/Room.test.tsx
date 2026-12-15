@@ -4,6 +4,7 @@ import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CallState } from '../call/CallSession';
 import { LocalMediaError } from '../call/media';
+import { useCallActive } from '../pwa/callActivity';
 import { Room } from './Room';
 
 const h = vi.hoisted(() => {
@@ -497,3 +498,102 @@ describe('Room: focus management', () => {
 function cleanupRoom() {
   cleanup();
 }
+
+function setOnline(online: boolean) {
+  vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(online);
+}
+function fireNetwork(type: 'online' | 'offline') {
+  setOnline(type === 'online');
+  act(() => void window.dispatchEvent(new Event(type)));
+}
+const OFFLINE_BLOCKING = "You're offline. Calls need an internet connection.";
+const OFFLINE_IN_CALL = "You're offline — trying to reconnect…";
+
+describe('Room: offline', () => {
+  it('offline before joining → blocking banner, Join disabled, no CallSession created', async () => {
+    setOnline(false);
+    renderRoom();
+    expect(screen.getByText(OFFLINE_BLOCKING)).toBeInTheDocument();
+    await turnOn(); // the camera preview works without a network
+    typeName('Ann');
+    expect(btn('Join')).toBeDisabled();
+    await act(async () => {
+      fireEvent.click(btn('Join'));
+    });
+    expect(h.FakeSession.instances).toHaveLength(0);
+    expect(screen.getByText('Ready to join?')).toBeInTheDocument();
+  });
+
+  it('coming back online before joining clears the banner and enables Join', async () => {
+    setOnline(false);
+    renderRoom();
+    await turnOn();
+    typeName('Ann');
+    fireNetwork('online');
+    expect(screen.queryByText(OFFLINE_BLOCKING)).toBeNull();
+    expect(btn('Join')).toBeEnabled();
+  });
+
+  it('offline while connected → in-call banner, InCall stays, no hang up', async () => {
+    await joinAs();
+    setState({ kind: 'connected', peer: { id: 'p', name: 'Bob' } });
+    fireNetwork('offline');
+    expect(screen.getByText(OFFLINE_IN_CALL)).toBeInTheDocument();
+    expect(screen.queryByText(OFFLINE_BLOCKING)).toBeNull();
+    expect(btn('Hang up')).toBeInTheDocument();
+    expect(screen.getByText('Bob')).toBeInTheDocument();
+    expect(session().hangUp).not.toHaveBeenCalled();
+    fireNetwork('online');
+    expect(screen.queryByText(OFFLINE_IN_CALL)).toBeNull();
+    expect(h.FakeSession.instances).toHaveLength(1);
+  });
+});
+
+function CallActiveProbe() {
+  return <p data-testid="call-active">{String(useCallActive())}</p>;
+}
+
+describe('Room: call activity (holds the update toast)', () => {
+  const active = () => screen.getByTestId('call-active').textContent;
+
+  it('active from connecting through connected/reconnecting; inactive on pre-join and after hang up', async () => {
+    render(<CallActiveProbe />);
+    await joinAs();
+    expect(active()).toBe('true'); // connecting
+    for (const s of [
+      { kind: 'waking' },
+      { kind: 'waiting' },
+      { kind: 'connecting-peer', peer: { id: 'p', name: 'Bob' } },
+      { kind: 'connected', peer: { id: 'p', name: 'Bob' } },
+      { kind: 'reconnecting' },
+    ] as CallState[]) {
+      setState(s);
+      expect(active()).toBe('true');
+    }
+    fireEvent.click(btn('Hang up'));
+    expect(active()).toBe('false');
+  });
+
+  it('pre-join is not active', () => {
+    render(<CallActiveProbe />);
+    renderRoom();
+    expect(active()).toBe('false');
+  });
+
+  it('an error screen is not active', async () => {
+    render(<CallActiveProbe />);
+    await joinAs();
+    setState({ kind: 'error', error: 'server-unreachable' });
+    expect(active()).toBe('false');
+  });
+
+  it('leaving the room page resets it', async () => {
+    render(<CallActiveProbe />);
+    await joinAs();
+    setState({ kind: 'connected', peer: { id: 'p', name: 'Bob' } });
+    expect(active()).toBe('true');
+    cleanup();
+    render(<CallActiveProbe />);
+    expect(active()).toBe('false');
+  });
+});

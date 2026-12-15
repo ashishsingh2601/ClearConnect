@@ -3,6 +3,7 @@ import { NAME_MAX, normalizeName, type MediaState } from '@clearconnect/shared';
 import type { MediaErrorKind } from '../../call/media';
 import { roomUrl } from '../../lib/roomInput';
 import { useFocusOnMount } from '../../hooks/useFocusOnMount';
+import { OfflineBanner } from '../../pwa/OfflineBanner';
 import { ShareLink } from '../ShareLink';
 import { Video } from '../Video';
 import { MediaToggles } from './MediaToggles';
@@ -27,10 +28,12 @@ interface PreJoinProps {
   onJoin: () => void;
   /** Focus the heading on mount (when returning here, not on first page load). */
   focusHeading?: boolean;
+  /** No network: show the offline banner and keep Join disabled (camera preview still works). */
+  offline?: boolean;
 }
 
 const primary =
-  'min-h-12 w-full rounded-lg bg-indigo-500 px-4 text-base font-medium text-white disabled:opacity-40';
+  'min-h-12 w-full rounded-lg bg-indigo-500 px-4 text-base font-medium text-white disabled:opacity-50';
 const secondary = 'min-h-12 w-full rounded-lg border border-slate-500 px-4 text-base font-medium';
 
 function problemText(p: MediaProblem): string {
@@ -48,7 +51,7 @@ function problemText(p: MediaProblem): string {
 
 export function PreJoin(props: PreJoinProps) {
   const { stream, media, problem, busy, name } = props;
-  const canJoin = !!stream && normalizeName(name) !== null;
+  const canJoin = !props.offline && !!stream && normalizeName(name) !== null;
   const headingRef = useFocusOnMount<HTMLHeadingElement>(props.focusHeading ?? false);
 
   function submit(e: FormEvent) {
@@ -62,6 +65,7 @@ export function PreJoin(props: PreJoinProps) {
         Ready to join?
       </h1>
       <p className="text-slate-300">ClearConnect needs your camera and microphone for the call.</p>
+      {props.offline && <OfflineBanner variant="blocking" />}
 
       {stream ? (
         <>
