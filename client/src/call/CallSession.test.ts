@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MediaState, SignalData } from '@clearconnect/shared';
 import { CallSession, type CallSessionOptions, type CallState } from './CallSession';
 import { FakePeerConnection, FakeSocket, fakeStream } from './testDoubles';
+import type { PushSubscriptionData } from '@clearconnect/shared';
 
 const ICE = [{ urls: 'turn:turn.example:3478', username: 'u', credential: 'c' }];
 const STUN = [{ urls: 'stun:stun.l.google.com:19302' }];
@@ -75,6 +76,7 @@ describe('joining', () => {
       roomId: 'abc-defg-hjk',
       name: 'Me',
       sessionId: 'session-id-123456',
+      resume: false,
     });
     t.socket.lastAck()({ ok: true, self: { id: 'mmm-self' }, peers: [] });
     expect(t.session.state).toEqual({ kind: 'waiting' });
@@ -632,5 +634,159 @@ describe('hangUp', () => {
     expect(vi.getTimerCount()).toBe(0);
     t.socket.fireConnect();
     expect(t.socket.emitted('room:join')).toHaveLength(0);
+  });
+});
+
+describe('resume flag', () => {
+  const joinReq = (socket: FakeSocket, i: number) =>
+    socket.emitted('room:join')[i]?.[0] as { resume?: boolean };
+
+  it('first join → resume: false; join after a socket drop + reconnect → resume: true', async () => {
+    const t = await joined([BOB]);
+    expect(joinReq(t.socket, 0).resume).toBe(false);
+    t.socket.fireDisconnect();
+    t.socket.fireConnect();
+    expect(joinReq(t.socket, 1).resume).toBe(true);
+    t.socket.lastAck()({ ok: true, self: { id: 'nnn-self2' }, peers: [BOB] });
+    t.socket.fireDisconnect();
+    t.socket.fireConnect();
+    expect(joinReq(t.socket, 2).resume).toBe(true);
+  });
+
+  it('reconnect before the first ack still sends resume: false', () => {
+    const t = setup();
+    t.session.start();
+    t.socket.fireConnect();
+    t.socket.fireDisconnect();
+    t.socket.fireConnect();
+    expect(joinReq(t.socket, 1).resume).toBe(false);
+  });
+
+  it('retry after server-unreachable without ever joining → resume: false', () => {
+    const t = setup();
+    t.session.start();
+    vi.advanceTimersByTime(90000);
+    expect(t.session.state).toEqual({ kind: 'error', error: 'server-unreachable' });
+    t.session.retry();
+    t.socket.fireConnect();
+    expect(joinReq(t.socket, 0).resume).toBe(false);
+  });
+});
+
+describe('push subscription', () => {
+  const SUB: PushSubscriptionData = {
+    endpoint: 'https://push.example/abc',
+    keys: { p256dh: 'p', auth: 'a' },
+  };
+
+  it('set before join → emitted right after the join ack, not before', () => {
+    const t = setup();
+    t.session.setPushSubscription(SUB);
+    t.session.start();
+    t.socket.fireConnect();
+    expect(t.socket.emitted('push:subscribe')).toHaveLength(0);
+    t.socket.lastAck()({ ok: true, self: { id: 'mmm-self' }, peers: [] });
+    expect(t.socket.emitted('push:subscribe')).toEqual([[SUB]]);
+  });
+
+  it('set while in room → emitted immediately', async () => {
+    const t = await joined();
+    t.session.setPushSubscription(SUB);
+    expect(t.socket.emitted('push:subscribe')).toEqual([[SUB]]);
+  });
+
+  it('re-emitted after every reconnect ack', async () => {
+    const t = await joined();
+    t.session.setPushSubscription(SUB);
+    t.socket.fireDisconnect();
+    t.session.setPushSubscription(SUB); // not in room: stored only
+    expect(t.socket.emitted('push:subscribe')).toHaveLength(1);
+    t.socket.fireConnect();
+    expect(t.socket.emitted('push:subscribe')).toHaveLength(1);
+    t.socket.lastAck()({ ok: true, self: { id: 'nnn-self2' }, peers: [] });
+    expect(t.socket.emitted('push:subscribe')).toEqual([[SUB], [SUB]]);
+  });
+
+  it('null → stored only, nothing emitted (now or after a later ack)', async () => {
+    const t = await joined();
+    t.session.setPushSubscription(SUB);
+    t.session.setPushSubscription(null);
+    expect(t.socket.emitted('push:subscribe')).toHaveLength(1);
+    t.socket.fireDisconnect();
+    t.socket.fireConnect();
+    t.socket.lastAck()({ ok: true, self: { id: 'nnn-self2' }, peers: [] });
+    expect(t.socket.emitted('push:subscribe')).toHaveLength(1);
+  });
+
+  it('not emitted after a failed ack or once ended', async () => {
+    const t = setup();
+    t.session.setPushSubscription(SUB);
+    t.session.start();
+    t.socket.fireConnect();
+    t.socket.lastAck()({ ok: false, error: 'room-full' });
+    expect(t.socket.emitted('push:subscribe')).toHaveLength(0);
+    const u = await joined();
+    u.session.hangUp();
+    u.session.setPushSubscription(SUB);
+    expect(u.socket.emitted('push:subscribe')).toHaveLength(0);
+  });
+});
+
+describe('replaceLocalStream', () => {
+  async function withPc() {
+    const t = await joined();
+    t.socket.serverEmit('peer:joined', BOB);
+    await flush();
+    return { ...t, pc: lastPc() };
+  }
+
+  it('replaceTrack on the audio and video senders, no renegotiation, no rejoin', async () => {
+    const t = await withPc();
+    const [audio, video] = t.pc.senders;
+    const next = fakeStream(2, 'next');
+    const [na, nv] = next.getTracks();
+    const offersBefore = t.pc.setLocalDescription.mock.calls.length;
+    await t.session.replaceLocalStream(next);
+    expect(audio?.replaceTrack).toHaveBeenCalledWith(na);
+    expect(video?.replaceTrack).toHaveBeenCalledWith(nv);
+    expect(t.pc.addTrack).toHaveBeenCalledTimes(2);
+    expect(t.pc.setLocalDescription.mock.calls.length).toBe(offersBefore);
+    expect(t.socket.emitted('room:join')).toHaveLength(1);
+    expect(pcs()).toHaveLength(1);
+  });
+
+  it('a missing kind (audio-only stream) → replaceTrack(null) on that sender, sender kept', async () => {
+    const t = await withPc();
+    const [audio, video] = t.pc.senders;
+    const next = fakeStream(1, 'next'); // audio only
+    await t.session.replaceLocalStream(next);
+    expect(audio?.replaceTrack).toHaveBeenCalledWith(next.getTracks()[0]);
+    expect(video?.replaceTrack).toHaveBeenCalledWith(null);
+    // a later full stream restores video on the same sender
+    const full = fakeStream(2, 'full');
+    await t.session.replaceLocalStream(full);
+    expect(video?.replaceTrack).toHaveBeenLastCalledWith(full.getTracks()[1]);
+  });
+
+  it('a later new peer connection uses the new stream', async () => {
+    const t = await withPc();
+    const next = fakeStream(2, 'next');
+    await t.session.replaceLocalStream(next);
+    t.socket.serverEmit('peer:left', { id: BOB.id });
+    t.socket.serverEmit('peer:joined', AL);
+    await flush();
+    const pc2 = lastPc();
+    expect(pc2).not.toBe(t.pc);
+    expect(pc2.addTrack).toHaveBeenCalledTimes(2);
+    for (const tr of next.getTracks()) expect(pc2.addTrack).toHaveBeenCalledWith(tr, next);
+  });
+
+  it('with no peer connection yet → only stored for the next one', async () => {
+    const t = await joined();
+    const next = fakeStream(2, 'next');
+    await t.session.replaceLocalStream(next);
+    t.socket.serverEmit('peer:joined', BOB);
+    await flush();
+    for (const tr of next.getTracks()) expect(lastPc().addTrack).toHaveBeenCalledWith(tr, next);
   });
 });

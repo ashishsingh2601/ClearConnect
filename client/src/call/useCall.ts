@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { MediaState } from '@clearconnect/shared';
+import type { MediaState, PushSubscriptionData } from '@clearconnect/shared';
 import { getSessionId } from '../lib/storage';
 import { CallSession, type CallState } from './CallSession';
 
@@ -25,6 +25,10 @@ export interface UseCall {
   hangUp(): void;
   retry(): void;
   setMediaState(m: MediaState): void;
+  /** Relayed to the live session (sent now if in the room, and after every join ack). */
+  setPushSubscription(sub: PushSubscriptionData | null): void;
+  /** Swaps local tracks in place on the live session; the caller still owns (and stops) old tracks. */
+  replaceLocalStream(stream: MediaStream): Promise<void>;
 }
 
 const IDLE: CallState = { kind: 'idle' };
@@ -99,6 +103,14 @@ export function useCall({
   const hangUp = useCallback(() => sessionRef.current?.hangUp(), []);
   const retry = useCallback(() => sessionRef.current?.retry(), []);
   const setMediaState = useCallback((m: MediaState) => sessionRef.current?.setMediaState(m), []);
+  const setPushSubscription = useCallback(
+    (sub: PushSubscriptionData | null) => sessionRef.current?.setPushSubscription(sub),
+    [],
+  );
+  const replaceLocalStream = useCallback(
+    async (stream: MediaStream) => sessionRef.current?.replaceLocalStream(stream),
+    [],
+  );
 
   const live = enabled && localStream ? snap : null;
   return {
@@ -108,5 +120,7 @@ export function useCall({
     hangUp,
     retry,
     setMediaState,
+    setPushSubscription,
+    replaceLocalStream,
   };
 }

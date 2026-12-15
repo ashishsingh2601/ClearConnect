@@ -75,6 +75,18 @@ export class FakeSocket {
 
 type Desc = { type: RTCSdpType; sdp?: string };
 
+/** RTCRtpSender stand-in: replaceTrack swaps `track` in place (no renegotiation). */
+export class FakeSender {
+  constructor(
+    public track: MediaStreamTrack | null,
+    readonly streams: MediaStream[],
+  ) {}
+  replaceTrack = vi.fn((t: MediaStreamTrack | null): Promise<void> => {
+    this.track = t;
+    return Promise.resolve();
+  });
+}
+
 /**
  * Minimal RTCPeerConnection: on* handlers, an operations chain (SLD/SRD/addIceCandidate run in
  * order, like the real thing), argument-less setLocalDescription, and implicit rollback.
@@ -105,7 +117,13 @@ export class FakePeerConnection {
     FakePeerConnection.instances.push(this);
   }
 
-  addTrack = vi.fn((track: MediaStreamTrack, ...streams: MediaStream[]) => ({ track, streams }));
+  readonly senders: FakeSender[] = [];
+  addTrack = vi.fn((track: MediaStreamTrack, ...streams: MediaStream[]) => {
+    const sender = new FakeSender(track, streams);
+    this.senders.push(sender);
+    return sender;
+  });
+  getSenders = vi.fn(() => [...this.senders]);
   restartIce = vi.fn();
   close = vi.fn(() => {
     this.signalingState = 'closed';
@@ -179,10 +197,10 @@ export class FakePeerConnection {
   }
 }
 
-export function fakeStream(trackCount = 2): MediaStream {
+export function fakeStream(trackCount = 2, id = 'local'): MediaStream {
   const tracks = Array.from({ length: trackCount }, (_, i) => ({
-    id: `t${i}`,
+    id: `${id === 'local' ? '' : `${id}-`}t${i}`,
     kind: i ? 'video' : 'audio',
   }));
-  return { id: 'local', getTracks: () => tracks } as unknown as MediaStream;
+  return { id, getTracks: () => tracks } as unknown as MediaStream;
 }

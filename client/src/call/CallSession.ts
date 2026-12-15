@@ -5,6 +5,7 @@ import type {
   JoinAck,
   MediaState,
   PeerInfo,
+  PushSubscriptionData,
   ServerToClientEvents,
   SignalData,
 } from '@clearconnect/shared';
@@ -63,6 +64,8 @@ interface PeerCtx {
   pendingCandidates: (IceCandidate | null)[];
   restartedIce: boolean;
   closed: boolean;
+  /** Senders from addTrack with the kind they were created for (a sender's track may become null). */
+  senders: { kind: string; sender: RTCRtpSender }[];
   /** Incoming signals are handled strictly in arrival order, after the pc exists. */
   chain: Promise<void>;
 }
@@ -129,12 +132,15 @@ export class CallSession {
   private ctx: PeerCtx | null = null;
   private iceServers: Promise<RTCIceServer[]> | null = null;
   private media: MediaState | null = null;
+  private localStream: MediaStream; // stream for new pcs; replaceLocalStream swaps it
+  private pushSub: PushSubscriptionData | null = null;
   private wakingTimer: ReturnType<typeof setTimeout> | undefined;
   private unreachableTimer: ReturnType<typeof setTimeout> | undefined;
   private iceFailTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(opts: CallSessionOptions) {
     this.opts = opts;
+    this.localStream = opts.localStream;
     this.url = opts.signalingUrl ?? SIGNALING_URL;
     this.timeouts = {
       wakingMs: opts.timeouts?.wakingMs ?? 3000,
@@ -192,6 +198,36 @@ export class CallSession {
     if (this.inert) return;
     this.media = { audio: m.audio, video: m.video };
     this.sendMedia();
+  }
+
+  /**
+   * Remember the Web Push subscription and relay it to the server now (if in the room) and after
+   * every successful join ack, since the server drops it whenever this socket goes away.
+   * null clears the stored value; nothing is emitted (the protocol has no unsubscribe).
+   */
+  setPushSubscription(sub: PushSubscriptionData | null): void {
+    if (this.inert) return;
+    this.pushSub = sub;
+    this.sendPush();
+  }
+
+  /**
+   * Swap the local tracks in place on the current pc's senders (matched by kind; a kind missing
+   * from `stream` gets replaceTrack(null), keeping the sender) and use `stream` for later pcs.
+   * No renegotiation, no rejoin. Kinds with no existing sender are not added. Old tracks are not
+   * stopped: the caller owns them.
+   */
+  async replaceLocalStream(stream: MediaStream): Promise<void> {
+    if (this.inert) return;
+    this.localStream = stream;
+    const ctx = this.ctx;
+    if (!ctx || !ctx.pc) return; // a pc still being created reads this.localStream
+    const tracks = stream.getTracks();
+    await Promise.all(
+      ctx.senders.map(({ kind, sender }) =>
+        sender.replaceTrack(tracks.find((t) => t.kind === kind) ?? null),
+      ),
+    );
   }
 
   hangUp(): void {
@@ -252,7 +288,8 @@ export class CallSession {
     this.inRoom = false;
     const socket = this.socket;
     const { roomId, name, sessionId } = this.opts;
-    socket.emit('room:join', { roomId, name, sessionId }, (ack: JoinAck) => {
+    const req = { roomId, name, sessionId, resume: this.joined };
+    socket.emit('room:join', req, (ack: JoinAck) => {
       if (this.inert || this.socket !== socket || this._state.kind === 'error') return;
       this.onJoinAck(ack);
     });
@@ -280,6 +317,7 @@ export class CallSession {
       this.setState(previous ? { kind: 'waiting', lastLeft: previous.name } : { kind: 'waiting' });
     }
     this.sendMedia();
+    this.sendPush();
   }
 
   private onDisconnect(reason: string): void {
@@ -352,6 +390,12 @@ export class CallSession {
     }
   }
 
+  private sendPush(): void {
+    if (this.pushSub && this.inRoom && this.socket?.connected) {
+      this.socket.emit('push:subscribe', this.pushSub);
+    }
+  }
+
   // ---------------------------------------------------------------- peer connection
 
   private getIceServers(): Promise<RTCIceServer[]> {
@@ -386,6 +430,7 @@ export class CallSession {
       pendingCandidates: [],
       restartedIce: false,
       closed: false,
+      senders: [],
       chain: Promise.resolve(),
     };
     this.ctx = ctx;
@@ -395,8 +440,10 @@ export class CallSession {
       const pc = make({ iceServers });
       ctx.pc = pc;
       this.wirePeer(ctx, pc);
-      const stream = this.opts.localStream;
-      for (const track of stream.getTracks()) pc.addTrack(track, stream);
+      const stream = this.localStream;
+      for (const track of stream.getTracks()) {
+        ctx.senders.push({ kind: track.kind, sender: pc.addTrack(track, stream) });
+      }
     });
     ctx.chain.catch((err: unknown) => {
       if (!this.isCurrent(ctx)) return;
