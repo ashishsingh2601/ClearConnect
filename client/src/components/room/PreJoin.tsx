@@ -57,7 +57,7 @@ export function PreJoin(props: PreJoinProps) {
   }
 
   return (
-    <main className="mx-auto flex min-h-dvh w-full max-w-md flex-col gap-5 p-6">
+    <main className="mx-auto flex min-h-dvh w-full max-w-md flex-col gap-5 p-safe-6">
       <h1 ref={headingRef} tabIndex={-1} className="text-2xl font-semibold outline-none">
         Ready to join?
       </h1>

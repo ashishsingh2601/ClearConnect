@@ -22,7 +22,7 @@ export function Home() {
   }
 
   return (
-    <main className="mx-auto flex min-h-dvh w-full max-w-md flex-col justify-center gap-8 p-6">
+    <main className="mx-auto flex min-h-dvh w-full max-w-md flex-col justify-center gap-8 p-safe-6">
       <header className="text-center">
         <h1 className="text-3xl font-semibold">ClearConnect</h1>
         <p className="mt-2 text-slate-400">

@@ -228,3 +228,36 @@ test('deep link on a mobile viewport keeps Join on screen', async ({ browser }) 
     await Promise.allSettled(users.map((u) => u.context.close()));
   }
 });
+
+test('safe-area padding: non-call layouts get p-safe-6, the call screen stays full-bleed', async ({
+  browser,
+}) => {
+  const users: Awaited<ReturnType<typeof newUser>>[] = [];
+  try {
+    const A = await newUser(browser);
+    users.push(A);
+    const B = await newUser(browser);
+    users.push(B);
+    await A.page.goto('/');
+    const homePadding = await A.page.evaluate(() => ({
+      root: getComputedStyle(document.getElementById('root')!).paddingTop,
+      main: getComputedStyle(document.querySelector('main')!).paddingTop,
+    }));
+    // env() insets are 0 on desktop, so the utility resolves to p-6 (1.5rem = 24px).
+    expect(homePadding).toEqual({ root: '0px', main: '24px' });
+
+    await connectPair(A.page, B.page);
+    const call = await A.page.evaluate(() => {
+      const main = document.querySelector('main')!.getBoundingClientRect();
+      return {
+        root: getComputedStyle(document.getElementById('root')!).paddingTop,
+        top: main.top,
+        height: main.height,
+        viewport: window.innerHeight,
+      };
+    });
+    expect(call).toEqual({ root: '0px', top: 0, height: call.viewport, viewport: call.viewport });
+  } finally {
+    await Promise.allSettled(users.map((u) => u.context.close()));
+  }
+});

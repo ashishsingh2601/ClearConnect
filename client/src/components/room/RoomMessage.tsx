@@ -12,7 +12,7 @@ interface RoomMessageProps {
 export function RoomMessage({ title, action, focus = true }: RoomMessageProps) {
   const headingRef = useFocusOnMount<HTMLHeadingElement>(focus);
   return (
-    <main className="mx-auto flex min-h-dvh w-full max-w-md flex-col items-center justify-center gap-4 p-6 text-center">
+    <main className="mx-auto flex min-h-dvh w-full max-w-md flex-col items-center justify-center gap-4 p-safe-6 text-center">
       <h1 ref={headingRef} tabIndex={-1} className="text-xl font-semibold outline-none">
         {title}
       </h1>
