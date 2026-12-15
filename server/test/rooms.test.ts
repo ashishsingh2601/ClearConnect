@@ -201,6 +201,23 @@ describe('notify', () => {
     m.join('a', req(A, 'Ann', S1));
     m.join('b', req(A, 'Bob', S2));
     m.join('x', req(B, 'Xi', S3));
-    expect(notifyOf(m.join('b2', req(B, 'Bob', 'session-dddddddddd4')))).toEqual(['x']);
+    // S2 is seen in room A, but is new to room B.
+    expect(notifyOf(m.join('b2', req(B, 'Bob', S2)))).toEqual(['x']);
+  });
+
+  it('forgets the oldest seen session after 100 others', () => {
+    const rejoinAfter = (others: number) => {
+      const m = new RoomManager();
+      m.join('w', req(A, 'Wes', S1));
+      m.join('x', req(A, 'Xi', S2));
+      m.leave('x');
+      for (let i = 0; i < others; i++) {
+        m.join(`o${i}`, req(A, 'Oz', `session-other-${String(i).padStart(6, '0')}`));
+        m.leave(`o${i}`);
+      }
+      return notifyOf(m.join('x2', req(A, 'Xi', S2)));
+    };
+    expect(rejoinAfter(99)).toEqual([]);
+    expect(rejoinAfter(100)).toEqual(['w']);
   });
 });

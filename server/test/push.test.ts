@@ -67,6 +67,7 @@ describe('isAllowedPushEndpoint', () => {
     'https://fcm.googleapis.com.evil.com/x',
     'https://u:p@fcm.googleapis.com/x',
     'https://u@fcm.googleapis.com/x',
+    'https://fcm.googleapis.com:8443/x',
     'http://fcm.googleapis.com/x',
     'https://push.services.mozilla.com.evil.com/x',
     'https://evilnotify.windows.com/x',

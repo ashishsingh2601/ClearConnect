@@ -20,6 +20,7 @@ export type JoinResult =
     }
   | { ok: false; error: JoinError };
 
+// Caps memory per room: a long-lived room with many short visits would otherwise grow forever.
 const MAX_SEEN_SESSIONS = 100;
 
 type Member = { name: string; sessionId: string };

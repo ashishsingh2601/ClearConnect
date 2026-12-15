@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AddressInfo } from 'node:net';
 import { io as ioc, type Socket } from 'socket.io-client';
 import type {
@@ -409,16 +409,22 @@ describe('push', () => {
       },
     ],
   ])('a sender that %s does not break the join or the server', async (_label, fail) => {
-    const { calls, sender } = fakeSender(fail as () => Promise<{ gone: boolean }>);
-    await withPush(sender);
-    const [a, b, c] = [await connect(), await connect(), await connect()];
-    await join(a, R1, 'Ann', S(1));
-    await subscribe(a, sub('a'));
-    expect(await join(b, R1, 'Bob', S(2))).toMatchObject({ ok: true });
-    await settle();
-    expect(calls).toHaveLength(1);
-    expect(await join(c, R2, 'Cy', S(3))).toMatchObject({ ok: true });
-    expect((await fetch(`${url}/healthz`)).status).toBe(200);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const { calls, sender } = fakeSender(fail as () => Promise<{ gone: boolean }>);
+      await withPush(sender);
+      const [a, b, c] = [await connect(), await connect(), await connect()];
+      await join(a, R1, 'Ann', S(1));
+      await subscribe(a, sub('a'));
+      expect(await join(b, R1, 'Bob', S(2))).toMatchObject({ ok: true });
+      await settle();
+      expect(calls).toHaveLength(1);
+      expect(warn).toHaveBeenCalledWith('push send failed:', 'boom');
+      expect(await join(c, R2, 'Cy', S(3))).toMatchObject({ ok: true });
+      expect((await fetch(`${url}/healthz`)).status).toBe(200);
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it('GET /api/push-key when enabled', async () => {

@@ -21,7 +21,9 @@ export function isAllowedPushEndpoint(url: string): boolean {
   } catch {
     return false;
   }
-  if (u.protocol !== 'https:' || u.username !== '' || u.password !== '') return false;
+  if (u.protocol !== 'https:' || u.port !== '' || u.username !== '' || u.password !== '') {
+    return false;
+  }
   const host = u.hostname.toLowerCase();
   return EXACT_HOSTS.has(host) || HOST_SUFFIXES.some((s) => host === s || host.endsWith(`.${s}`));
 }
