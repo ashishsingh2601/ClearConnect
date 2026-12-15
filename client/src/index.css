@@ -1,4 +1,4 @@
-@import "tailwindcss";
+@import 'tailwindcss';
 
 html,
 body,
@@ -6,9 +6,30 @@ body,
   height: 100%;
 }
 
+/* Standalone iOS (viewport-fit=cover + black-translucent status bar): keep content clear of the
+   notch and home indicator. env() is 0 everywhere else. */
+#root {
+  box-sizing: border-box;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+    env(safe-area-inset-left);
+}
+
+/* Full-viewport screens inside the padded root must not overflow it by the insets. */
+#root .min-h-dvh {
+  min-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+}
+#root .h-dvh {
+  height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+}
+
 body {
   margin: 0;
   background: #0b0d12;
   color: #e8eaf0;
-  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  font-family:
+    system-ui,
+    -apple-system,
+    'Segoe UI',
+    Roboto,
+    sans-serif;
 }
