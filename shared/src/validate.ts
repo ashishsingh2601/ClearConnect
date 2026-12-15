@@ -1,11 +1,19 @@
 import { NAME_MAX } from './protocol';
-import type { IceCandidate, MediaState, SessionDescription, SignalData } from './protocol';
+import type {
+  IceCandidate,
+  MediaState,
+  PushSubscriptionData,
+  SessionDescription,
+  SignalData,
+} from './protocol';
 
 const SESSION_RE = /^[A-Za-z0-9_-]{16,64}$/;
 const DESC_TYPES = ['offer', 'answer', 'pranswer', 'rollback'];
 const SDP_MAX = 32768;
 const CANDIDATE_MAX = 2048;
 const FIELD_MAX = 256;
+const ENDPOINT_MAX = 1024;
+const PUSH_KEY_RE = /^[A-Za-z0-9_-]+=*$/;
 
 const RAW_NAME_MAX = 400;
 
@@ -69,4 +77,23 @@ export function parseSignalData(x: unknown): SignalData | null {
 export function parseMediaState(x: unknown): MediaState | null {
   if (!isObject(x) || typeof x.audio !== 'boolean' || typeof x.video !== 'boolean') return null;
   return { audio: x.audio, video: x.video };
+}
+
+function isPushKey(v: unknown): v is string {
+  return typeof v === 'string' && v.length > 0 && v.length <= FIELD_MAX && PUSH_KEY_RE.test(v);
+}
+
+export function parsePushSubscription(x: unknown): PushSubscriptionData | null {
+  if (!isObject(x) || typeof x.endpoint !== 'string') return null;
+  if (x.endpoint.length === 0 || x.endpoint.length > ENDPOINT_MAX) return null;
+  let url: URL;
+  try {
+    url = new URL(x.endpoint);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'https:') return null;
+  const keys = x.keys;
+  if (!isObject(keys) || !isPushKey(keys.p256dh) || !isPushKey(keys.auth)) return null;
+  return { endpoint: x.endpoint, keys: { p256dh: keys.p256dh, auth: keys.auth } };
 }

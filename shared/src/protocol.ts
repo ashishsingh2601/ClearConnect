@@ -13,7 +13,14 @@ export type IceCandidate = {
   usernameFragment?: string | null;
 };
 export type SignalData = { description: SessionDescription } | { candidate: IceCandidate | null };
-export type JoinRequest = { roomId: string; name: string; sessionId: string };
+export type JoinRequest = {
+  roomId: string;
+  name: string;
+  sessionId: string;
+  /** True when re-joining after a reconnect of an already-joined session. */
+  resume?: boolean;
+};
+export type PushSubscriptionData = { endpoint: string; keys: { p256dh: string; auth: string } };
 export type JoinError = 'invalid-room' | 'room-full' | 'invalid-name' | 'invalid-session';
 export type JoinAck =
   { ok: true; self: { id: string }; peers: PeerInfo[] } | { ok: false; error: JoinError };
@@ -23,6 +30,7 @@ export interface ClientToServerEvents {
   'room:leave': () => void;
   signal: (msg: { to: string; data: SignalData }) => void;
   'media:state': (s: MediaState) => void;
+  'push:subscribe': (s: PushSubscriptionData) => void;
 }
 export interface ServerToClientEvents {
   'peer:joined': (p: PeerInfo) => void;

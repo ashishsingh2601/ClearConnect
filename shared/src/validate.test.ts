@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { isValidSessionId, normalizeName, parseMediaState, parseSignalData } from './validate';
+import {
+  isValidSessionId,
+  normalizeName,
+  parseMediaState,
+  parsePushSubscription,
+  parseSignalData,
+} from './validate';
 
 describe('normalizeName', () => {
   it('trims and collapses whitespace', () => {
@@ -106,5 +112,49 @@ describe('parseMediaState', () => {
     expect(parseMediaState({ audio: true, video: false })).toEqual({ audio: true, video: false });
     expect(parseMediaState({ audio: 'yes', video: false })).toBeNull();
     expect(parseMediaState(null)).toBeNull();
+  });
+});
+
+describe('parsePushSubscription', () => {
+  const good = () => ({
+    endpoint: 'https://fcm.googleapis.com/fcm/send/abc',
+    keys: { p256dh: 'B'.repeat(87), auth: 'a'.repeat(22) },
+  });
+  it('accepts a valid subscription and drops extra fields', () => {
+    const input = { ...good(), expirationTime: null, extra: 1 };
+    expect(parsePushSubscription(input)).toEqual(good());
+  });
+  it('allows trailing = padding', () => {
+    const s = good();
+    s.keys.auth = 'a'.repeat(20) + '==';
+    expect(parsePushSubscription(s)).toEqual(s);
+  });
+  it('rejects non-objects', () => {
+    for (const v of [null, undefined, 'x', 5, [], true]) {
+      expect(parsePushSubscription(v)).toBeNull();
+    }
+  });
+  it('rejects bad endpoints', () => {
+    expect(parsePushSubscription({ ...good(), endpoint: 'http://example.com/x' })).toBeNull();
+    expect(parsePushSubscription({ ...good(), endpoint: 'not a url' })).toBeNull();
+    expect(parsePushSubscription({ ...good(), endpoint: 5 })).toBeNull();
+    const long = 'https://example.com/' + 'a'.repeat(1005);
+    expect(parsePushSubscription({ ...good(), endpoint: long })).toBeNull();
+    const ok = 'https://example.com/' + 'a'.repeat(1004);
+    expect(parsePushSubscription({ ...good(), endpoint: ok })).not.toBeNull();
+  });
+  it('rejects missing or bad keys', () => {
+    expect(parsePushSubscription({ endpoint: good().endpoint })).toBeNull();
+    expect(parsePushSubscription({ ...good(), keys: null })).toBeNull();
+    for (const k of ['p256dh', 'auth'] as const) {
+      for (const bad of ['', 5, 'a'.repeat(257), 'ab+c', 'ab/c', 'ab c', 'a=b']) {
+        const s = good();
+        (s.keys as Record<string, unknown>)[k] = bad;
+        expect(parsePushSubscription(s)).toBeNull();
+      }
+      const s = good();
+      delete (s.keys as Record<string, unknown>)[k];
+      expect(parsePushSubscription(s)).toBeNull();
+    }
   });
 });
