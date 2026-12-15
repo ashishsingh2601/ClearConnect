@@ -14,10 +14,11 @@ import {
 import type { Config } from './config';
 import { RoomManager } from './rooms';
 import { createWebPushSender, isAllowedPushEndpoint, type PushSender } from './push';
+import { ParkedWaiters } from './parked';
 
 export function createApp(
   cfg: Config,
-  deps: { pushSender?: PushSender } = {},
+  deps: { pushSender?: PushSender; now?: () => number } = {},
 ): {
   httpServer: http.Server;
   io: Server<ClientToServerEvents, ServerToClientEvents>;
@@ -50,31 +51,50 @@ export function createApp(
   const pushSender = cfg.push ? (deps.pushSender ?? createWebPushSender(cfg.push)) : null;
   // One subscription per socket (latest wins), only while that socket is in a room. Memory only.
   const subs = new Map<string, PushSubscriptionData>();
+  // Last member of a room whose socket dropped while subscribed (phone app backgrounded). Memory only.
+  const parked = new ParkedWaiters({ now: deps.now });
+  const send = (s: PushSubscriptionData, payload: string, onGone?: () => void) => {
+    if (!pushSender) return;
+    // Fire-and-forget: never delays the join, and a failing sender never crashes the server.
+    void (async () => {
+      try {
+        const { gone } = await pushSender.send(s, payload);
+        if (gone) onGone?.();
+      } catch (e) {
+        console.warn('push send failed:', (e as Error)?.message ?? e);
+      }
+    })();
+  };
+  const joinedPayload = (roomId: string, name: string) =>
+    JSON.stringify({ type: 'joined', roomId, name });
   const notifyJoined = (targets: string[], roomId: string, name: string) => {
     if (!pushSender) return;
-    const payload = JSON.stringify({ type: 'joined', roomId, name });
+    const payload = joinedPayload(roomId, name);
     for (const id of targets) {
       const s = subs.get(id);
       if (!s) continue;
-      // Fire-and-forget: never delays the join, and a failing sender never crashes the server.
-      void (async () => {
-        try {
-          const { gone } = await pushSender.send(s, payload);
-          if (gone && subs.get(id) === s) subs.delete(id);
-        } catch (e) {
-          console.warn('push send failed:', (e as Error)?.message ?? e);
-        }
-      })();
+      send(s, payload, () => {
+        if (subs.get(id) === s) subs.delete(id);
+      });
     }
   };
 
   io.on('connection', (socket) => {
-    const leave = () => {
+    const leave = (dropped: boolean) => {
+      const sessionId = rooms.sessionOf(socket.id);
+      const sub = subs.get(socket.id);
       subs.delete(socket.id);
+      // Explicit leave / hang-up: this session is not waiting for anyone any more.
+      if (!dropped && sessionId !== undefined) parked.clearSession(sessionId);
       const left = rooms.leave(socket.id);
       if (left) {
         socket.to(left.roomId).emit('peer:left', { id: socket.id });
         void socket.leave(left.roomId);
+        // Dropped while alone and subscribed: keep them reachable for a while. (An evicted socket
+        // was already removed from its room, so `left` is null and it is never parked.)
+        if (dropped && sub && sessionId !== undefined && rooms.sizeOf(left.roomId) === 0) {
+          parked.park(left.roomId, sessionId, sub);
+        }
       }
     };
 
@@ -102,6 +122,14 @@ export function createApp(
       socket.to(res.roomId).emit('peer:joined', { id: socket.id, name: res.name });
       ack({ ok: true, self: { id: socket.id }, peers: res.peers });
       notifyJoined(res.notify, res.roomId, res.name);
+
+      const sessionId = rooms.sessionOf(socket.id)!;
+      const resume = (req as { resume?: unknown } | null)?.resume === true;
+      // Into an empty room: a waiter who dropped (phone backgrounded) may be parked here.
+      const parkedSub = res.peers.length === 0 ? parked.claim(res.roomId, sessionId, resume) : null;
+      // This session is in a room now: it is not parked anywhere else either.
+      parked.clearSession(sessionId);
+      if (parkedSub) send(parkedSub, joinedPayload(res.roomId, res.name));
     });
 
     socket.on('push:subscribe', (raw) => {
@@ -111,8 +139,8 @@ export function createApp(
       subs.set(socket.id, s);
     });
 
-    socket.on('room:leave', leave);
-    socket.on('disconnect', leave);
+    socket.on('room:leave', () => leave(false));
+    socket.on('disconnect', () => leave(true));
 
     socket.on('signal', (msg) => {
       const to = (msg as { to?: unknown } | null)?.to;

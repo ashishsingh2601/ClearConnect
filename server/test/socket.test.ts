@@ -323,16 +323,17 @@ describe('push', () => {
     expect(calls.map((c) => c.sub)).toEqual([sub('a2')]);
   });
 
-  it('sends nothing to a member who disconnected', async () => {
+  it('sends nothing to a member who disconnected while someone else was in the room', async () => {
     const { calls, sender } = fakeSender();
     await withPush(sender);
-    const a = await connect();
+    const [a, b, c] = [await connect(), await connect(), await connect()];
+    await join(b, R1, 'Bob', S(2));
     await join(a, R1, 'Ann', S(1));
     await subscribe(a, sub('a'));
     a.disconnect();
+    b.emit('room:leave');
     await settle();
-    const b2 = await connect();
-    expect((await join(b2, R1, 'Bob', S(2))).ok).toBe(true);
+    expect((await join(c, R1, 'Cy', S(3))).ok).toBe(true);
     await settle();
     expect(calls).toEqual([]);
   });
@@ -438,5 +439,117 @@ describe('push', () => {
     const res = await fetch(`${url}/api/push-key`);
     expect(res.headers.get('cache-control')).toBe('no-store');
     expect(await res.json()).toEqual({ enabled: false });
+  });
+});
+
+// Phones: the waiter backgrounds the app to share the link, the OS suspends it and the server
+// drops the socket — the room is empty when the peer arrives. The waiter is "parked" for 10 min.
+describe('push: parked waiter', () => {
+  let t = 0;
+  const now = () => t;
+  const joined = (name: string) => JSON.stringify({ type: 'joined', roomId: R1, name });
+
+  async function parkWaiter() {
+    const { calls, sender } = fakeSender();
+    await stop();
+    t = 5_000_000;
+    await start({ ...loadConfig({}), push: PUSH }, { pushSender: sender, now });
+    const a = await connect();
+    await join(a, R1, 'Ann', S(1));
+    await subscribe(a, sub('a'));
+    a.disconnect();
+    await settle();
+    return calls;
+  }
+
+  function joinResume(sock: Client, roomId: string, name: string, sessionId: string) {
+    return new Promise<JoinAck>((r) =>
+      sock.emit('room:join', { roomId, name, sessionId, resume: true }, r),
+    );
+  }
+
+  it('a new peer joining within 10 min notifies the disconnected waiter once', async () => {
+    const calls = await parkWaiter();
+    t += 9 * 60 * 1000;
+    const [b, c] = [await connect(), await connect()];
+    expect((await join(b, R1, 'Bob', S(2))).ok).toBe(true);
+    await settle();
+    expect(calls).toEqual([{ sub: sub('a'), payload: joined('Bob') }]);
+    b.emit('room:leave');
+    await settle();
+    expect((await join(c, R1, 'Cy', S(3))).ok).toBe(true);
+    await settle();
+    expect(calls).toHaveLength(1); // entry used up
+  });
+
+  it('nothing after the window', async () => {
+    const calls = await parkWaiter();
+    t += 10 * 60 * 1000;
+    const b = await connect();
+    await join(b, R1, 'Bob', S(2));
+    await settle();
+    expect(calls).toEqual([]);
+  });
+
+  it('nothing if the waiter left explicitly (room:leave / hang-up)', async () => {
+    const { calls, sender } = fakeSender();
+    await withPush(sender);
+    const [a, b] = [await connect(), await connect()];
+    await join(a, R1, 'Ann', S(1));
+    await subscribe(a, sub('a'));
+    a.emit('room:leave');
+    await settle();
+    a.disconnect();
+    await settle();
+    await join(b, R1, 'Bob', S(2));
+    await settle();
+    expect(calls).toEqual([]);
+  });
+
+  it('the waiter resuming clears the entry; then only the present rule applies', async () => {
+    const calls = await parkWaiter();
+    const [a2, b] = [await connect(), await connect()];
+    expect((await joinResume(a2, R1, 'Ann', S(1))).ok).toBe(true);
+    await settle();
+    a2.emit('room:leave'); // explicit: not parked again
+    await settle();
+    await join(b, R1, 'Bob', S(2));
+    await settle();
+    expect(calls).toEqual([]);
+
+    // Present + subscribed again: the normal rule notifies the new socket's subscription.
+    const [a3, c] = [await connect(), await connect()];
+    b.emit('room:leave');
+    await settle();
+    await joinResume(a3, R1, 'Ann', S(1));
+    await subscribe(a3, sub('a3'));
+    await join(c, R1, 'Cy', S(3));
+    await settle();
+    expect(calls).toEqual([{ sub: sub('a3'), payload: joined('Cy') }]);
+  });
+
+  it('a resume join by another session does not notify', async () => {
+    const calls = await parkWaiter();
+    const b = await connect();
+    expect((await joinResume(b, R1, 'Bob', S(2))).ok).toBe(true);
+    await settle();
+    expect(calls).toEqual([]);
+  });
+
+  it('is not parked when the socket was evicted by the same session in another tab', async () => {
+    const { calls, sender } = fakeSender();
+    await stop();
+    t = 5_000_000;
+    await start({ ...loadConfig({}), push: PUSH }, { pushSender: sender, now });
+    const [a, a2, b] = [await connect(), await connect(), await connect()];
+    await join(a, R1, 'Ann', S(1));
+    await subscribe(a, sub('a'));
+    await join(a2, R1, 'Ann', S(1)); // evicts a
+    await settle();
+    a2.disconnect(); // no subscription: not parked, and clears nothing
+    await settle();
+    await join(b, R1, 'Bob', S(2));
+    await settle();
+    expect(calls).toEqual([]);
   });
 });

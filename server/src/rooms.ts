@@ -106,6 +106,16 @@ export class RoomManager {
     return this.memberOf.get(socketId);
   }
 
+  sessionOf(socketId: string): string | undefined {
+    const roomId = this.memberOf.get(socketId);
+    return roomId === undefined ? undefined : this.rooms.get(roomId)?.get(socketId)?.sessionId;
+  }
+
+  /** Number of members currently in `roomId` (0 if it does not exist). */
+  sizeOf(roomId: string): number {
+    return this.rooms.get(roomId)?.size ?? 0;
+  }
+
   canRelay(from: string, to: string): boolean {
     if (from === to) return false;
     const room = this.memberOf.get(from);
